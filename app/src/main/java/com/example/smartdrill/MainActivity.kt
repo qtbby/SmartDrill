@@ -53,13 +53,11 @@ fun SmartDrillApp() {
 
     var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
     var currentTheme by rememberSaveable { mutableStateOf(AppTheme.GREEN_LED) }
-    
-    // Simulation Demo Mode: Pre-initialized active earthquake disaster for simulation showcase
-    var activeDisaster by rememberSaveable { mutableStateOf<Disaster?>(Disaster.EARTHQUAKE) }
-    var activeSenderId by rememberSaveable { mutableStateOf<String?>("Admin EOC (Simulation)") }
-    var activeLocationInfo by rememberSaveable { mutableStateOf<String?>("DNSC Academic Building Zone (Lat: 7.3146, Lng: 125.6714)") }
-    var activeDeviceInfo by rememberSaveable { mutableStateOf<String?>(EmergencyNotifier.getDeviceInfo()) }
-    var lastActiveAlertId by rememberSaveable { mutableStateOf<String?>("simulation_alert_01") }
+    var activeDisaster by rememberSaveable { mutableStateOf<Disaster?>(null) }
+    var activeSenderId by rememberSaveable { mutableStateOf<String?>(null) }
+    var activeLocationInfo by rememberSaveable { mutableStateOf<String?>(null) }
+    var activeDeviceInfo by rememberSaveable { mutableStateOf<String?>(null) }
+    var lastActiveAlertId by rememberSaveable { mutableStateOf<String?>(null) }
 
     // Firestore live listener for active alerts from admin website (active == true)
     DisposableEffect(Unit) {
@@ -104,7 +102,21 @@ fun SmartDrillApp() {
                                 customSteps = customSteps
                             )
                         }
+                    } else {
+                        activeDisaster = null
+                        activeSenderId = null
+                        activeLocationInfo = null
+                        activeDeviceInfo = null
+                        lastActiveAlertId = null
+                        EmergencyNotifier.cancelAlert(context)
                     }
+                } else {
+                    activeDisaster = null
+                    activeSenderId = null
+                    activeLocationInfo = null
+                    activeDeviceInfo = null
+                    lastActiveAlertId = null
+                    EmergencyNotifier.cancelAlert(context)
                 }
             }
         onDispose {
@@ -167,12 +179,12 @@ fun SmartDrillApp() {
             deviceInfo = activeDeviceInfo,
             currentTheme = currentTheme,
             onThemeChanged = { currentTheme = it },
-            onRefresh = { toast("Simulation Dashboard is active") },
+            onRefresh = { toast("Dashboard is up to date") },
             onTabSelected = { goToTab(it) }
         )
 
         Screen.MAP -> MapScreen(
-            hazardActive = true, // Simulation mode enables hazard road block
+            hazardActive = false,
             currentTheme = currentTheme,
             onThemeChanged = { currentTheme = it },
             onTabSelected = { goToTab(it) }
@@ -183,7 +195,7 @@ fun SmartDrillApp() {
             currentTheme = currentTheme,
             onThemeChanged = { currentTheme = it },
             onDisasterSelected = { disaster ->
-                toast("${disaster.label} simulation report submitted.")
+                toast("${disaster.label} report submitted. Waiting for admin approval.")
                 goToTab(BottomTab.HOME)
             },
             onTabSelected = { goToTab(it) }
