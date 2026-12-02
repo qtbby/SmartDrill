@@ -3,7 +3,9 @@ package com.example.smartdrill
 import android.content.Context
 import android.location.Location
 import android.location.LocationManager
+import android.media.AudioAttributes
 import android.media.AudioManager
+import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.media.ToneGenerator
 import android.os.Build
@@ -20,6 +22,9 @@ import com.example.smartdrill.ui.Disaster
 
 object EmergencyNotifier {
     private const val CHANNEL_ID = "smart_drill_emergency_channel"
+
+    private var mediaPlayer: MediaPlayer? = null
+    private var activeVibrator: Vibrator? = null
 
     // Campus center coordinates (DNSC reference point)
     private const val CAMPUS_LAT = 7.313721
@@ -87,30 +92,72 @@ object EmergencyNotifier {
         return "$brand $model (Android $version)"
     }
 
-    // Max volume alarm audio and intense vibration
+    // Max volume alarm audio and non-stop continuous looping vibration until admin ends the alert
     fun playIntenseAlarm(context: Context) {
         try {
             val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
             val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_ALARM)
             audioManager.setStreamVolume(AudioManager.STREAM_ALARM, maxVolume, 0)
 
-            val toneGen = ToneGenerator(AudioManager.STREAM_ALARM, 100)
-            toneGen.startTone(ToneGenerator.TONE_CDMA_EMERGENCY_RINGBACK, 3000)
+            stopAlarmAudio()
 
-            val pattern = longArrayOf(0, 1000, 200, 1000, 200, 1000, 200, 1000)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            // Play continuous looping emergency alarm sound
+            val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+
+            val audioAttributes = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ALARM)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+
+            mediaPlayer = MediaPlayer().apply {
+                setDataSource(context, alarmUri)
+                setAudioAttributes(audioAttributes)
+                isLooping = true // CONTINUOUS LOOP UNTIL ADMIN ENDS ALERT
+                prepare()
+                start()
+            }
+
+            // Continuous repeating heavy vibration
+            val pattern = longArrayOf(0, 1000, 200, 1000, 200, 1000)
+            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val vibratorManager = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
-                vibratorManager.defaultVibrator.vibrate(VibrationEffect.createWaveform(pattern, -1))
+                vibratorManager.defaultVibrator
             } else {
                 @Suppress("DEPRECATION")
-                val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1))
-                } else {
-                    @Suppress("DEPRECATION")
-                    vibrator.vibrate(pattern, -1)
-                }
+                context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
             }
+            activeVibrator = vibrator
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vibrator.vibrate(VibrationEffect.createWaveform(pattern, 0)) // repeat = 0 loops continuously
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(pattern, 0)
+            }
+        } catch (_: Exception) {
+            // Fallback tone generator
+            try {
+                val toneGen = ToneGenerator(AudioManager.STREAM_ALARM, 100)
+                toneGen.startTone(ToneGenerator.TONE_CDMA_EMERGENCY_RINGBACK, 5000)
+            } catch (_: Exception) {}
+        }
+    }
+
+    fun stopAlarmAudio() {
+        try {
+            mediaPlayer?.let {
+                if (it.isPlaying) {
+                    it.stop()
+                }
+                it.release()
+            }
+            mediaPlayer = null
+        } catch (_: Exception) {
+        }
+        try {
+            activeVibrator?.cancel()
+            activeVibrator = null
         } catch (_: Exception) {
         }
     }
@@ -123,7 +170,7 @@ object EmergencyNotifier {
             val channel = NotificationChannel(CHANNEL_ID, name, importance).apply {
                 description = descriptionText
                 enableVibration(true)
-                vibrationPattern = longArrayOf(0, 1000, 200, 1000, 200, 1000, 200, 1000)
+                vibrationPattern = longArrayOf(0, 1000, 200, 1000, 200, 1000)
                 setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM), null)
             }
             val notificationManager: NotificationManager =
@@ -168,7 +215,7 @@ object EmergencyNotifier {
             .setFullScreenIntent(pendingIntent, true) // AUTOMATICALLY OPENS APP ON SCREEN
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
-            .setVibrate(longArrayOf(0, 1000, 200, 1000, 200, 1000, 200, 1000))
+            .setVibrate(longArrayOf(0, 1000, 200, 1000, 200, 1000))
             .setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM))
 
         try {
@@ -180,6 +227,7 @@ object EmergencyNotifier {
     }
 
     fun cancelAlert(context: Context) {
+        stopAlarmAudio()
         val notificationManager = NotificationManagerCompat.from(context)
         try {
             notificationManager.cancel(1001)
