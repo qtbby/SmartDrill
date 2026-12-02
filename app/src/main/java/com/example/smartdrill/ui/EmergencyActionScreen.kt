@@ -13,6 +13,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -40,7 +41,7 @@ import com.google.firebase.firestore.SetOptions
 fun EmergencyActionsScreen(
     modifier: Modifier = Modifier,
     activeDisaster: Disaster? = null,
-    currentTheme: AppTheme = AppTheme.DARK_SLATE,
+    currentTheme: AppTheme = AppTheme.GREEN_LED,
     onThemeChanged: (AppTheme) -> Unit = {},
     onDisasterSelected: (Disaster) -> Unit = {},
     onTabSelected: (BottomTab) -> Unit = {}
@@ -55,12 +56,12 @@ fun EmergencyActionsScreen(
     var contacts by remember {
         mutableStateOf(
             mapOf(
-                "police" to Pair("PNP", "09985987104"),
-                "fire" to Pair("Fire", "09284587586"),
-                "medical" to Pair("CDRRMO", "09302385937"),
-                "power" to Pair("Power", "09190563572"),
-                "coast-guard" to Pair("Coast Guard", "09692151869"),
-                "mayors-office" to Pair("Mayor's Office", "09988107142")
+                "police" to Pair("PNP", "0998 598 7104"),
+                "fire" to Pair("Fire Department", "0928 458 7586"),
+                "medical" to Pair("CDRRMO Medical", "0930 238 5937"),
+                "power" to Pair("Power Utility", "0919 056 3572"),
+                "coast-guard" to Pair("Coast Guard", "0969 215 1869"),
+                "mayors-office" to Pair("Mayor's Office", "0998 810 7142")
             )
         )
     }
@@ -156,8 +157,6 @@ fun EmergencyActionsScreen(
                     Spacer(Modifier.height(24.dp))
                 }
 
-
-
                 // Emergency Instructions Card
                 Box(
                     modifier = Modifier
@@ -193,11 +192,10 @@ fun EmergencyActionsScreen(
                     fontSize = 16.sp
                 )
                 Spacer(Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly
-                ) {
-                    contacts.entries.take(4).forEach { (id, pair) ->
+
+                // Render all hotline cards showing icons, labels, AND phone numbers clearly
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    contacts.forEach { (id, pair) ->
                         val (label, phone) = pair
                         val icon = when (id) {
                             "police" -> "👮"
@@ -208,7 +206,7 @@ fun EmergencyActionsScreen(
                             "mayors-office" -> "🏛️"
                             else -> "📞"
                         }
-                        HotlineButton(icon, label) { dial(phone) }
+                        HotlineCard(icon = icon, label = label, phone = phone) { dial(phone) }
                     }
                 }
             }
@@ -255,14 +253,12 @@ fun EmergencyActionsScreen(
                         val userRef = db.collection("users").document(uid)
 
                         userRef.get().addOnSuccessListener { userDoc ->
-                            // Admins must not send SOS reports
                             val role = userDoc.getString("role")
                             if (role == "admin") {
                                 Toast.makeText(context, "Administrators cannot submit emergency reports.", Toast.LENGTH_LONG).show()
                                 return@addOnSuccessListener
                             }
 
-                            // 5-minute cooldown check based on lastReportAt
                             val lastReportTimestamp = userDoc.getTimestamp("lastReportAt")
                             if (lastReportTimestamp != null) {
                                 val elapsedMinutes = (System.currentTimeMillis() - lastReportTimestamp.toDate().time) / (1000 * 60)
@@ -284,7 +280,7 @@ fun EmergencyActionsScreen(
 
                             val batch = db.batch()
                             batch.set(db.collection("reports").document(reportId), reportData)
-                            
+
                             val profileUpdates = hashMapOf<String, Any>(
                                 "role" to "user",
                                 "lastReportAt" to FieldValue.serverTimestamp()
@@ -293,7 +289,6 @@ fun EmergencyActionsScreen(
 
                             batch.commit().addOnSuccessListener {
                                 Toast.makeText(context, "Report submitted. Waiting for admin approval.", Toast.LENGTH_LONG).show()
-                                // Note: DO NOT trigger alarm or onDisasterSelected here. Alarm only sounds when admin approves into alerts collection.
                             }.addOnFailureListener { err ->
                                 Toast.makeText(context, "Failed to send report: ${err.localizedMessage}", Toast.LENGTH_SHORT).show()
                             }
@@ -376,26 +371,49 @@ private fun DisasterTile(disaster: Disaster, selected: Boolean, onClick: () -> U
     }
 }
 
-// Present one hotline shortcut.
+// Present one hotline card with clearly visible phone number and direct call button
 @Composable
-private fun HotlineButton(icon: String, label: String, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(16.dp)
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.clickable { onClick() }
+private fun HotlineCard(icon: String, label: String, phone: String, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(12.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(Color(0xFF1E293B).copy(alpha = 0.9f))
+            .border(1.dp, Color(0xFF334155), shape)
+            .clickable { onClick() }
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.weight(1f)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.15f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(icon, fontSize = 22.sp)
+            }
+            Spacer(Modifier.width(12.dp))
+            Column {
+                Text(label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Text(phone, color = Color(0xFF34D399), fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
+            }
+        }
         Box(
             modifier = Modifier
-                .size(64.dp)
-                .clip(shape)
-                .background(Color.White.copy(alpha = 0.15f))
-                .border(1.dp, Color.White.copy(alpha = 0.3f), shape),
-            contentAlignment = Alignment.Center
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color(0xFF065F46))
+                .border(1.dp, Color(0xFF34D399), RoundedCornerShape(8.dp))
+                .padding(horizontal = 12.dp, vertical = 6.dp)
         ) {
-            Text(icon, fontSize = 26.sp)
+            Text("📞 Call", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
         }
-        Spacer(Modifier.height(4.dp))
-        Text(label, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Medium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
     }
 }
 
