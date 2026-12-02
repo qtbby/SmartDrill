@@ -1,0 +1,355 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    function validEmergencyType(type) {
+      return type in ['flood', 'earthquake', 'storm', 'fire'];
+    }
+
+    function validLatitude(value) {
+      return value is number && value >= -90 && value <= 90;
+    }
+
+    function validLongitude(value) {
+      return value is number && value >= -180 && value <= 180;
+    }
+
+    function validActiveCampusId(campusId) {
+      let campusPath = /databases/$(database)/documents/campuses/$(campusId);
+      return campusId is string
+        && exists(campusPath)
+        && get(campusPath).data.active == true;
+    }
+
+    function validEvacuationLocationForCampus(locationId, campusId) {
+      let locationPath = /databases/$(database)/documents/evacuationLocations/$(locationId);
+      return locationId is string
+        && exists(locationPath)
+        && get(locationPath).data.active == true
+        && get(locationPath).data.campusId == campusId;
+    }
+
+    function validActivePresence(uid) {
+      let data = request.resource.data;
+      return data.keys().hasOnly(['uid', 'campusId', 'lat', 'lng', 'zone', 'lastSeen'])
+        && data.keys().hasAll(['uid', 'campusId', 'lat', 'lng', 'zone', 'lastSeen'])
+        && data.uid == uid
+        && uid == request.auth.uid
+        && validActiveCampusId(data.campusId)
+        && validLatitude(data.lat)
+        && validLongitude(data.lng)
+        && data.zone is string
+        && data.zone.size() > 0
+        && data.zone.size() <= 100
+        && data.lastSeen == request.time;
+    }
+
+    function validCampusRoute() {
+      let data = request.resource.data;
+      return data.keys().hasOnly([
+          'campusId', 'name', 'fromNode', 'toNode', 'evacuationLocationId',
+          'capacityPerMinute', 'bidirectional', 'createdAt', 'updatedAt', 'updatedBy'
+        ])
+        && data.keys().hasAll([
+          'campusId', 'name', 'fromNode', 'toNode', 'capacityPerMinute',
+          'bidirectional', 'createdAt', 'updatedAt', 'updatedBy'
+        ])
+        && validActiveCampusId(data.campusId)
+        && data.name is string
+        && data.name.size() > 0
+        && data.name.size() <= 100
+        && data.fromNode is string
+        && data.fromNode.size() > 0
+        && data.fromNode.size() <= 100
+        && data.toNode is string
+        && data.toNode.size() <= 100
+        && data.capacityPerMinute is number
+        && data.capacityPerMinute > 0
+        && data.capacityPerMinute <= 100000
+        && data.bidirectional is bool
+        && (
+          (data.toNode.size() > 0 && !data.keys().hasAny(['evacuationLocationId']))
+          || (data.toNode.size() == 0
+            && data.keys().hasAny(['evacuationLocationId'])
+            && !data.bidirectional
+            && validEvacuationLocationForCampus(data.evacuationLocationId, data.campusId))
+        )
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time
+        && data.updatedBy == request.auth.uid;
+    }
+
+    function validCampus() {
+      let data = request.resource.data;
+      return data.keys().hasOnly([
+          'name', 'lat', 'lng', 'active', 'createdAt', 'updatedAt', 'updatedBy'
+        ])
+        && data.keys().hasAll([
+          'name', 'lat', 'lng', 'active', 'createdAt', 'updatedAt', 'updatedBy'
+        ])
+        && data.name is string
+        && data.name.size() > 0
+        && data.name.size() <= 100
+        && validLatitude(data.lat)
+        && validLongitude(data.lng)
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time
+        && data.updatedBy == request.auth.uid;
+    }
+
+    function validEmergencyContact(contactId) {
+      let data = request.resource.data;
+      return contactId in [
+          'police', 'fire', 'medical', 'power', 'coast-guard', 'mayors-office'
+        ]
+        && data.keys().hasOnly([
+          'label', 'name', 'phone', 'updatedAt', 'updatedBy'
+        ])
+        && data.keys().hasAll([
+          'label', 'name', 'phone', 'updatedAt', 'updatedBy'
+        ])
+        && data.label is string
+        && data.label.size() > 0
+        && data.label.size() <= 40
+        && data.name is string
+        && data.name.size() > 0
+        && data.name.size() <= 80
+        && data.phone is string
+        && data.phone.size() >= 3
+        && data.phone.size() <= 30
+        && data.updatedAt == request.time
+        && data.updatedBy == request.auth.uid;
+    }
+
+    function validBrandingSetting() {
+      let data = request.resource.data;
+      return data.keys().hasOnly([
+          'logoUrl', 'updatedAt', 'updatedBy'
+        ])
+        && data.keys().hasAll([
+          'logoUrl', 'updatedAt', 'updatedBy'
+        ])
+        && data.logoUrl is string
+        && data.logoUrl.size() > 0
+        && (
+          (data.logoUrl.size() <= 2048
+            && !data.logoUrl.matches('data:.*'))
+          || (data.logoUrl.size() <= 350000
+            && data.logoUrl.matches('data:image/webp;base64,[A-Za-z0-9+/]+=*'))
+        )
+        && data.updatedAt == request.time
+        && data.updatedBy == request.auth.uid;
+    }
+
+    function validCampusSetting() {
+      let data = request.resource.data;
+      return data.keys().hasOnly([
+          'lat', 'lng', 'zoom', 'updatedAt', 'updatedBy'
+        ])
+        && data.keys().hasAll([
+          'lat', 'lng', 'zoom', 'updatedAt', 'updatedBy'
+        ])
+        && validLatitude(data.lat)
+        && validLongitude(data.lng)
+        && data.zoom is number
+        && data.zoom >= 1
+        && data.zoom <= 22
+        && data.updatedAt == request.time
+        && data.updatedBy == request.auth.uid;
+    }
+
+    function validEvacuationLocation() {
+      let data = request.resource.data;
+      return data.keys().hasOnly([
+          'campusId', 'kind', 'name', 'description', 'active', 'lat', 'lng',
+          'coordinates', 'createdAt', 'updatedAt', 'updatedBy'
+        ])
+        && data.keys().hasAll([
+          'kind', 'name', 'description', 'active', 'createdAt', 'updatedAt', 'updatedBy'
+        ])
+        && data.kind in ['point', 'area']
+        && data.name is string
+        && data.description is string
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time
+        && data.updatedBy == request.auth.uid
+        && (!data.keys().hasAny(['campusId']) || validActiveCampusId(data.campusId))
+        && (
+          (data.kind == 'point'
+            && data.keys().hasAll(['lat', 'lng'])
+            && !data.keys().hasAny(['coordinates'])
+            && validLatitude(data.lat)
+            && validLongitude(data.lng))
+          || (data.kind == 'area'
+            && data.keys().hasAll(['coordinates'])
+            && !data.keys().hasAny(['lat', 'lng'])
+            && data.coordinates is list
+            && data.coordinates.size() >= 3
+            && data.coordinates.size() <= 100)
+        );
+    }
+
+    function reportMayBeCreatedByUser(uid) {
+      let userPath = /databases/$(database)/documents/users/$(uid);
+      return request.auth.uid == uid
+        && (!exists(userPath)
+          || !('lastReportAt' in get(userPath).data)
+          || get(userPath).data.lastReportAt == null
+          || get(userPath).data.lastReportAt <= request.time - duration.value(5, 'm'));
+    }
+
+    match /users/{uid} {
+      // Users can read their own profile, but cannot list profiles.
+      allow get: if signedIn() && request.auth.uid == uid;
+      allow list: if false;
+
+      // A user can only create their own profile with the regular-user role.
+      allow create: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.role == 'user';
+
+      // Users may edit their profile, but cannot change their role or backdate lastReportAt.
+      allow update: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.role == resource.data.role
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['lastReportAt'])
+          || request.resource.data.lastReportAt == request.time);
+
+      allow delete: if false;
+    }
+
+    match /reports/{reportId} {
+      // Only admins can read the review queue and report history.
+      allow get, list: if isAdmin();
+
+      // A signed-in user can report even before creating a profile.
+      allow create: if signedIn()
+        && reportMayBeCreatedByUser(request.resource.data.userId)
+        && request.resource.data.userId == request.auth.uid
+        && validEmergencyType(request.resource.data.type)
+        && validLatitude(request.resource.data.lat)
+        && validLongitude(request.resource.data.lng)
+        && request.resource.data.status == 'pending'
+        && (!request.resource.data.keys().hasAny(['campusId'])
+          || validActiveCampusId(request.resource.data.campusId));
+
+      // Admins may review a pending report, without changing its original details.
+      allow update: if isAdmin()
+        && (
+          (resource.data.status == 'pending'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'status', 'reviewedBy', 'reviewedAt', 'campusId'
+            ])
+            && request.resource.data.status in ['approved', 'rejected']
+            && request.resource.data.reviewedBy == request.auth.uid
+            && request.resource.data.reviewedAt == request.time
+            && (!request.resource.data.keys().hasAny(['campusId'])
+              || validActiveCampusId(request.resource.data.campusId)))
+          || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['campusId'])
+            && validActiveCampusId(request.resource.data.campusId))
+        );
+
+      // Admins may permanently delete reviewed logs, but never pending reports.
+      allow delete: if isAdmin()
+        && resource.data.status in ['approved', 'rejected']
+        && resource.data.reviewedBy is string
+        && resource.data.reviewedAt is timestamp;
+    }
+
+    match /alerts/{alertId} {
+      // Signed-in users can read active alerts; admins can read all alerts.
+      allow get, list: if signedIn() && (isAdmin() || resource.data.active == true);
+
+      // Only admins may publish an active alert with valid display fields.
+      allow create: if isAdmin()
+        && request.resource.data.keys().hasOnly([
+          'type', 'lat', 'lng', 'message', 'steps', 'createdAt',
+          'approvedBy', 'active', 'sourceReportId', 'campusId'
+        ])
+        && request.resource.data.keys().hasAll([
+          'type', 'lat', 'lng', 'message', 'steps', 'createdAt',
+          'approvedBy', 'active', 'sourceReportId'
+        ])
+        && validEmergencyType(request.resource.data.type)
+        && validLatitude(request.resource.data.lat)
+        && validLongitude(request.resource.data.lng)
+        && request.resource.data.message is string
+        && request.resource.data.steps is list
+        && request.resource.data.active == true
+        && (!request.resource.data.keys().hasAny(['campusId'])
+          || validActiveCampusId(request.resource.data.campusId));
+
+      // Admins can end an alert, but cannot rewrite its history.
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active'])
+        && request.resource.data.active == false;
+
+      // Admins may delete alerts only after they have been ended.
+      allow delete: if isAdmin() && resource.data.active == false;
+    }
+
+    match /evacuationLocations/{locationId} {
+      // Signed-in Android users and admins can read campus evacuation locations.
+      allow get, list: if signedIn();
+
+      // Only admins can manage evacuation points and areas.
+      allow create, update: if isAdmin() && validEvacuationLocation();
+
+      allow delete: if isAdmin();
+    }
+
+    match /emergencyContacts/{contactId} {
+      // Signed-in users can read contact numbers for the website and Android app.
+      allow get, list: if signedIn();
+
+      // Only admins can change the known emergency contact numbers.
+      allow create, update: if isAdmin() && validEmergencyContact(contactId);
+
+      allow delete: if false;
+    }
+
+    match /campuses/{campusId} {
+      allow get, list: if signedIn();
+      allow create, update: if isAdmin() && validCampus();
+      allow delete: if false;
+    }
+
+    match /activePresence/{uid} {
+      // Only admins can read live student locations. Each device can write only its own record.
+      allow get, list: if isAdmin();
+      allow create, update: if signedIn() && validActivePresence(uid);
+      allow delete: if signedIn() && (request.auth.uid == uid || isAdmin());
+    }
+
+    match /campusRoutes/{routeId} {
+      allow get, list: if isAdmin();
+      allow create, update: if isAdmin() && validCampusRoute();
+      allow delete: if isAdmin();
+    }
+
+    match /appSettings/{settingId} {
+      // Public branding and campus map settings are readable before and after sign-in.
+      allow get, list: if settingId in ['branding', 'campus'];
+
+      // Only admins may change public branding.
+      allow create, update: if isAdmin()
+        && (
+          (settingId == 'branding' && validBrandingSetting())
+          || (settingId == 'campus' && validCampusSetting())
+        );
+
+      allow delete: if false;
+    }
+  }
+}
