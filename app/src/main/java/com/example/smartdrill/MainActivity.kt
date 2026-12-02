@@ -130,6 +130,13 @@ fun SmartDrillApp() {
     ) { _ -> }
 
     LaunchedEffect(Unit) {
+        val serviceIntent = android.content.Intent(context, AlertForegroundService::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            context.startForegroundService(serviceIntent)
+        } else {
+            context.startService(serviceIntent)
+        }
+
         val auth = FirebaseAuth.getInstance()
         if (auth.currentUser == null) {
             auth.signInAnonymously().addOnSuccessListener { result ->
