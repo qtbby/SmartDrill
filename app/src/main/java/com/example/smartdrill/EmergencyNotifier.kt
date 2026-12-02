@@ -93,9 +93,9 @@ object EmergencyNotifier {
         return "$brand $model (Android $version)"
     }
 
-    // Resolves custom alarm sound from res/raw/ automatically (supporting "Amber alert sound Effect", "alarm_sound", or any raw file)
+    // Resolves custom alarm sound from res/raw/ automatically (looking for amber_alert, alarm_sound, etc.)
     private fun getAlarmUri(context: Context): Uri {
-        val names = listOf("amber_alert_sound_effect", "alarm_sound", "amber alert sound effect")
+        val names = listOf("amber_alert", "amber_alert_sound_effect", "alarm_sound")
         for (name in names) {
             val resId = context.resources.getIdentifier(name, "raw", context.packageName)
             if (resId != 0) {
@@ -103,7 +103,7 @@ object EmergencyNotifier {
             }
         }
 
-        // Reflection fallback: picks up any file placed in res/raw/ automatically
+        // Reflection fallback: picks up any valid raw resource file automatically
         try {
             val rawClass = Class.forName("${context.packageName}.R\$raw")
             for (field in rawClass.fields) {
@@ -127,7 +127,7 @@ object EmergencyNotifier {
 
             stopAlarmAudio()
 
-            // Play continuous looping emergency alarm sound (custom MP3 from res/raw/ or system alarm)
+            // Play continuous looping emergency alarm sound
             val alarmUri = getAlarmUri(context)
 
             val audioAttributes = AudioAttributes.Builder()
