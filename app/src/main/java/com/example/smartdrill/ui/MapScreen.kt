@@ -104,6 +104,37 @@ fun MapScreen(
     var currentCampusCenter by remember { mutableStateOf(DefaultMapCenter) }
     var campusMenuOpen by remember { mutableStateOf(false) }
 
+    // Real-time activePresence update to Firestore for campus evacuee density heatmap
+    LaunchedEffect(userLocation, selectedCampusId) {
+        val loc = userLocation
+        if (loc != null) {
+            val uid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
+            if (uid != null) {
+                val db = FirebaseFirestore.getInstance()
+                val campusId = selectedCampusId ?: "dnsc_main"
+                val zoneName = CampusGraph.getNearestNodeName(loc.lat, loc.lng)
+
+                val presenceData = hashMapOf(
+                    "uid" to uid,
+                    "campusId" to campusId,
+                    "lat" to loc.lat,
+                    "lng" to loc.lng,
+                    "zone" to zoneName,
+                    "lastSeen" to com.google.firebase.firestore.FieldValue.serverTimestamp()
+                )
+
+                db.collection("activePresence").document(uid)
+                    .set(presenceData, com.google.firebase.firestore.SetOptions.merge())
+                    .addOnSuccessListener {
+                        android.util.Log.d("ActivePresence", "Updated presence for $uid at $zoneName")
+                    }
+                    .addOnFailureListener { e ->
+                        android.util.Log.e("ActivePresence", "Failed presence update: ${e.localizedMessage}", e)
+                    }
+            }
+        }
+    }
+
     // Live listener for campuses from Firestore (active != false)
     DisposableEffect(Unit) {
         val db = FirebaseFirestore.getInstance()

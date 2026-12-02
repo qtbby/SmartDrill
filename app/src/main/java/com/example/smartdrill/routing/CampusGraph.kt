@@ -172,6 +172,12 @@ object CampusGraph {
         return routeInfo(path, result.totalDistance + distanceToNetwork, result.path)
     }
 
+    fun getNearestNodeName(latitude: Double, longitude: Double): String {
+        val nearestNode = graph.nodes
+            .minByOrNull { Graph.distanceMeters(latitude, longitude, it.lat, it.lng) }
+        return nearestNode?.name ?: "Main Campus Grounds"
+    }
+
     // Reset stale road flags before applying the current demo closure to the graph.
     private fun applyHazard(hazardActive: Boolean) {
         graph.clearHazards()
