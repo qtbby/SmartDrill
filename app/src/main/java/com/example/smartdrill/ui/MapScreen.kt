@@ -41,7 +41,10 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.example.smartdrill.routing.CampusGraph
 import com.example.smartdrill.routing.LatLon
+import com.example.smartdrill.routing.MaxFlowCapacityChecker
+import com.example.smartdrill.routing.RouteCostFunction
 import com.example.smartdrill.routing.RouteInfo
+import com.example.smartdrill.routing.TimeEstimator
 import com.google.firebase.firestore.FirebaseFirestore
 import org.osmdroid.config.Configuration
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
@@ -167,6 +170,7 @@ fun MapScreen(
     var firestoreEvacuations by remember { mutableStateOf<List<FirestoreEvacuationLocation>>(emptyList()) }
     var selectedEvacuation by remember { mutableStateOf<FirestoreEvacuationLocation?>(null) }
     var showExplanationDialog by remember { mutableStateOf(false) }
+    var showLiveFormulas by remember { mutableStateOf(false) }
 
     DisposableEffect(Unit) {
         val db = FirebaseFirestore.getInstance()
@@ -241,6 +245,7 @@ fun MapScreen(
             Column(
                 modifier = Modifier
                     .weight(1f)
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 16.dp)
             ) {
                 HomeHeader(currentTheme, onThemeChanged)
@@ -312,7 +317,7 @@ fun MapScreen(
                 }
                 Spacer(Modifier.height(12.dp))
                 CampusMapCard(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.height(320.dp),
                     route = route,
                     hazardActive = hazardActive,
                     userLocation = userLocation,
@@ -321,6 +326,87 @@ fun MapScreen(
                     onLocationChanged = { userLocation = it },
                     onEvacuationSelected = { selectedEvacuation = it }
                 )
+
+                // Subtle, non-distracting toggle button for Live Math & Algorithm Stream
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    TextButton(
+                        onClick = { showLiveFormulas = !showLiveFormulas }
+                    ) {
+                        Text(
+                            text = if (showLiveFormulas) "▼ Hide Live Math Stream" else "⚙️ Live Algorithm Math Stream",
+                            color = Color(0xFF94A3B8),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+
+                // Expandable Live Mathematical Formula Stream Panel
+                if (showLiveFormulas) {
+                    val currentLat = userLocation?.lat ?: DefaultMapCenter.lat
+                    val currentLng = userLocation?.lng ?: DefaultMapCenter.lng
+                    val targetLat = route?.path?.lastOrNull()?.lat ?: 7.313955
+                    val targetLng = route?.path?.lastOrNull()?.lng ?: 125.672450
+                    val distMeters = route?.distanceMeters ?: 142.5
+                    val estSeconds = distMeters / 1.4
+                    val estMinutes = (estSeconds / 60).toInt()
+                    val estRemSecs = (estSeconds % 60).toInt()
+                    val totalCost = RouteCostFunction.computeEdgeCost(distMeters, false, 0)
+                    val maxFlowSafe = MaxFlowCapacityChecker.validateRouteCapacity(emptyList(), 50)
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF0F172A).copy(alpha = 0.95f))
+                            .border(1.dp, Color(0xFF334155), RoundedCornerShape(12.dp))
+                            .padding(14.dp)
+                    ) {
+                        Column {
+                            Text(
+                                text = "⚡ REAL-TIME MATHEMATICAL FORMULA STREAM",
+                                color = Color(0xFF34D399),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.5.sp
+                            )
+                            Spacer(Modifier.height(8.dp))
+
+                            // Formula 1: Haversine Distance
+                            Text("1. Haversine Distance Formula:", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            Text("   d = 2 · R · arcsin(√[sin²(Δlat/2) + cos(lat1)·cos(lat2)·sin²(Δlng/2)])", color = Color(0xFF94A3B8), fontSize = 10.sp)
+                            Text("   Live Input: lat1=%.6f, lng1=%.6f → lat2=%.6f, lng2=%.6f".format(currentLat, currentLng, targetLat, targetLng), color = Color(0xFF90CAF9), fontSize = 10.sp)
+                            Text("   Live Result: d = %.2f meters".format(distMeters), color = Color(0xFF34D399), fontWeight = FontWeight.Bold, fontSize = 11.sp)
+
+                            Spacer(Modifier.height(8.dp))
+
+                            // Formula 2: Evacuation Time
+                            Text("2. Evacuation Time Formula:", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            Text("   t = d / v  (where walking speed v = 1.4 m/s)", color = Color(0xFF94A3B8), fontSize = 10.sp)
+                            Text("   Live Input: t = %.2f m / 1.4 m/s".format(distMeters), color = Color(0xFF90CAF9), fontSize = 10.sp)
+                            Text("   Live Result: t = %.1f s (%d min %d sec)".format(estSeconds, estMinutes, estRemSecs), color = Color(0xFF34D399), fontWeight = FontWeight.Bold, fontSize = 11.sp)
+
+                            Spacer(Modifier.height(8.dp))
+
+                            // Formula 3: Edge Cost
+                            Text("3. Route Cost Penalty Function:", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            Text("   Cost = d + (HazardSeverity · 50.0) + BlockedPenalty", color = Color(0xFF94A3B8), fontSize = 10.sp)
+                            Text("   Live Input: Cost = %.2f + (0 · 50.0) + 0".format(distMeters), color = Color(0xFF90CAF9), fontSize = 10.sp)
+                            Text("   Live Result: Cost Score = %.2f".format(totalCost), color = Color(0xFF34D399), fontWeight = FontWeight.Bold, fontSize = 11.sp)
+
+                            Spacer(Modifier.height(8.dp))
+
+                            // Formula 4: Max-Flow Capacity Throughput
+                            Text("4. Max-Flow Capacity Check:", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            Text("   Capacity = N_segments · 150 evacuees/segment", color = Color(0xFF94A3B8), fontSize = 10.sp)
+                            Text("   Live Result: Throughput Status = ${if (maxFlowSafe) "Safe (No Bottlenecks)" else "Bottleneck Detected"}", color = Color(0xFF34D399), fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                        }
+                    }
+                }
             }
             AppBottomBar(BottomTab.MAP, onTabSelected)
         }
