@@ -1,0 +1,28 @@
+{
+  "name": "smart-drill-admin",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "deploy": "npm run build && firebase deploy --only hosting",
+    "test": "node --test src/reportConfidence.test.js src/campusRouting.test.js src/utils/maxFlowCalculator.test.js",
+    "test:rules": "node --test tests/firestore.rules.test.js"
+  },
+  "dependencies": {
+    "firebase": "^13.4.0",
+    "leaflet": "^1.9.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-leaflet": "^5.0.0"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^6.0.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "vite": "^8.3.8"
+  },
+  "overrides": {
+    "@grpc/grpc-js": "^1.13.6"
+  }
+}
