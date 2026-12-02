@@ -10,9 +10,9 @@ Cloud Functions, or paid map APIs.
 
 ## Documentation
 
-- [Administrator user manual](./docs/USER_MANUAL.md) - step-by-step guide to
-  using the dashboard, campus tools, reports, alerts, map, routes, contacts,
-  logo settings, and history.
+- [Administrator user manual](./docs/USER_MANUAL.md) - click-by-click guide
+  explaining what each major dashboard control does and what to expect after
+  using it.
 - [Beginner deployment and Android guide](./docs/BEGINNER_DEPLOYMENT_AND_ANDROID_GUIDE.md)
   - Firebase setup, Android coordination, testing, and deployment.
 - This README - source code architecture, local development, data contracts,
@@ -23,12 +23,11 @@ Cloud Functions, or paid map APIs.
 - Signs administrators in with Firebase Email/Password Authentication.
 - Checks the signed-in user's `users/{uid}` document for `role: "admin"`.
 - Shows pending reports and active alerts with Firestore live updates.
-- Shows admin-only, fresh student presence aggregated by campus zone on the
-  density panel and map. Records older than 10 minutes are excluded.
-- Estimates evacuation throughput with a max-flow calculation using
-  admin-configured route capacities and a 10-minute default planning window
-  adjustable from 1 to 120 minutes. Admins can preview and edit generated
-  guidance before approving a report and publishing its alert.
+- Shows admin-only, fresh location shares grouped by campus zone on the
+  live-presence panel and map. Records older than 10 minutes are excluded.
+- Updates the live presence view automatically as new location shares arrive;
+  admins can use zone counts to coordinate assistance through their response
+  procedures without configuring route capacities.
 - Shows SOS reports as blinking red map markers and active alerts as green
   markers.
 - Counts unique reporters of the same emergency type within the configured
@@ -50,10 +49,9 @@ Cloud Functions, or paid map APIs.
 - Starts the map at the DNSC campus center and provides a **Return to campus**
   map control. Users can still pan and zoom.
 
-The throughput is a route-only planning estimate. Route capacities must be
-verified with campus emergency staff. Evacuation-site capacities are unknown
-and are not inferred from polygon area or enrollment; this tool does not
-certify safe occupancy or replace official instructions.
+Live presence represents only users who opt in and send a recent location
+share; it is not a full attendance count and may be incomplete or delayed.
+The website does not calculate route capacity or certify safe evacuation.
 
 For a simpler, step-by-step explanation of deploying this website and
 connecting it to the Android app, see
@@ -94,7 +92,8 @@ the admin role document enforce access.
 6. `MapPanel.jsx` renders the Leaflet map. Campus selection filters dashboard
    data and recenters/fits the map.
 7. Helpers in `src/` calculate report confidence, campus assignment, fresh
-   presence aggregation, max-flow throughput, and optimized logo data.
+   presence aggregation, and optimized logo data. The standalone MaxFlow
+   calculator remains tested but is not used by the current admin workflow.
 8. Firebase Hosting serves the static `dist/` output. The rewrite in
    `firebase.json` supports the single-page application.
 
@@ -114,7 +113,7 @@ the admin role document enforce access.
 │   ├── logoImage.js                  # Browser-side logo optimization for Firestore
 │   ├── utils/
 │   │   ├── activePresence.js         # Freshness filtering and zone aggregation
-│   │   └── maxFlowCalculator.js      # Route-capacity max-flow and guidance paths
+│   │   └── maxFlowCalculator.js      # Legacy, tested route-capacity calculator
 │   ├── styles.css                    # Shared page, dashboard, map, and mobile styles
 │   └── *.test.js                     # Unit tests for calculation helpers
 ├── tests/
@@ -137,11 +136,11 @@ the admin role document enforce access.
   presence updated within the previous 10 minutes and displays campus/zone
   aggregates rather than a student list.
 - The Android app must explicitly send `activePresence` heartbeats for live
-  density to appear. The website does not collect device locations itself.
-- Max-flow results depend on admin-entered route connections and capacities.
-  Sink capacity is unknown and is not inferred from polygon size or enrollment.
-- Auto-balanced alert steps are an editable draft. They must be checked by
-  school/emergency staff and are not certified evacuation instructions.
+  location shares to appear. The website does not collect device locations
+  itself; counts include only users sharing a recent location.
+- Alert instructions are entered by the admin and must follow
+  school/emergency-staff direction. The website does not generate or certify
+  evacuation instructions.
 - Logo files are resized in the browser to WebP and stored in
   `appSettings/branding.logoUrl` in Firestore. This avoids Firebase Storage;
   the optimized image is limited to 250 KB.
@@ -217,8 +216,9 @@ The rules in `firestore.rules` cover:
 - `campuses/{campusId}`: signed-in users can read campuses; admins can create
   and rename/update them. Campus documents cannot be hard-deleted.
 - `evacuationLocations/{locationId}`: signed-in users can read locations;
-  admins can add, edit, or delete them. Set `active` to `false` to retire a
-  location without permanently deleting it.
+  admins can add or edit them but cannot manually delete them. Inactive
+  locations are automatically deleted after 365 days (typically within 24
+  hours after expiration) when the Firestore TTL policy is enabled.
 - `activePresence/{uid}`: a signed-in user can write only their own valid
   heartbeat; only admins can read presence documents.
 - `campusRoutes/{routeId}`: only admins can read or manage route-capacity
@@ -319,6 +319,7 @@ active: boolean
 createdAt: timestamp
 updatedAt: timestamp
 updatedBy: string                # Admin UID
+inactiveAt: timestamp            # Present only while inactive; cleared on reactivation
 ```
 
 Campus IDs are used by reports, live presence, evacuation locations, and route
@@ -409,9 +410,25 @@ For `kind: "area"`, include `coordinates` as a list of at least three maps:
 Do not store the area as a nested list or use GeoPoint objects for these
 coordinates. The Android app should listen for changes and display only
 locations with `active == true`. Points appear as markers and areas as
-polygons. The website allows signed-in users to read them and admins to create,
-edit, or delete them. Prefer marking a location inactive when it should no
-longer be used but its record should remain available.
+polygons. The website allows signed-in users to read locations and admins to
+create or edit them. A location must have `inactiveAt` when `active` is false;
+reactivating it clears that field. Existing inactive records without this field
+are backfilled from `updatedAt` the next time they are saved or assigned.
+
+Enable the one-time Firestore TTL policy separately from Firebase rules
+deployment:
+
+```powershell
+gcloud firestore fields ttls update inactiveAt `
+  --collection-group=evacuationLocations `
+  --enable-ttl `
+  --expiration-offset=365d `
+  --project=smardrill-2b `
+  --async
+```
+
+The policy takes effect after Google Cloud finishes enabling it. TTL deletion
+is asynchronous and typically completes within 24 hours after expiration.
 
 ### `activePresence/{uid}`
 
@@ -435,9 +452,11 @@ records older than 10 minutes and aggregates the remaining coordinates by
 campus and zone. Stale documents may remain in Firestore but are not displayed
 or counted. This is a live view, not a location-history feature.
 
-### `campusRoutes/{routeId}`
+### `campusRoutes/{routeId}` (legacy)
 
-Admins configure directed walkway/junction capacities per campus:
+Existing route-capacity documents are retained in Firestore but are no longer
+read or managed by the admin website. The current dashboard uses live location
+shares by zone instead. Older documents may have this shape:
 
 ```text
 campusId: string
@@ -451,17 +470,6 @@ createdAt: timestamp
 updatedAt: timestamp
 updatedBy: string                # Admin UID
 ```
-
-For multi-segment routes, each edge's `toNode` must exactly match the next
-edge's `fromNode`. The last edge selects an active evacuation location. The
-max-flow planner treats current zone headcounts divided by the admin-selected
-planning window (10 minutes by default, adjustable from 1 to 120) as source
-demand, then computes flow against configured edge capacities in people per
-minute. It warns about unserved demand and saturated cut edges.
-Evacuation-location sink capacity is intentionally unbounded/unknown; the
-planner never derives it from polygon geometry or total school enrollment.
-Auto-balanced alert steps are a draft that an admin can edit before approval.
-They are estimates, not safety-certified instructions.
 
 ### `emergencyContacts/{contactId}`
 
@@ -615,10 +623,9 @@ website and app remain compatible. If real-time density is enabled in Android,
 implement explicit user-controlled sharing and write the `activePresence`
 heartbeat contract above using the device's actual location and Firebase Auth
 UID. Heartbeats should run only during an active emergency and stop when
-sharing/emergency mode ends. The Android app does not read other users'
-presence. Max-flow calculations and admin alert editing remain website
-functions; verify route names/capacities and alert instructions with campus
-officials before any real drill.
+sharing/emergency mode ends. The Android app does not read other users' presence. The website groups recent
+opt-in presence by campus and zone for administrators; alert instructions
+should follow the campus emergency-response process.
 
 ## 11. Future-you: complete setup and release walkthrough
 
@@ -786,13 +793,15 @@ Hosting does not publish new Firestore rules.
    then press **Return to campus** to verify the reset.
 8. In the evacuation editor, test creating a disposable point and area only if
    you are authorized to write to the connected database. Use an obviously
-   marked test name, then set it inactive or remove the test data only through
-   an approved admin process. Rules intentionally block deletion.
+   marked test name, then set it inactive or delete it only through an
+   approved admin process. Deleting a location is permanent; see the
+   [administrator user manual](./docs/USER_MANUAL.md).
 9. Sign out and confirm that a non-admin account cannot stay in the dashboard.
 
 ### F. Test the code and Firestore rules
 
-Run the report-confidence unit tests:
+Run the unit tests for confidence counting, campus assignment, presence
+freshness, and the standalone legacy MaxFlow calculator:
 
 ```powershell
 npm test
@@ -1031,17 +1040,18 @@ start with `VITE_` and are in the project root.
 - The web application is implemented in this workspace and targets Firebase
   project `smardrill-2b`.
 - The website supports report review, alerts, campus and evacuation-location
-  administration, emergency contacts, branding, admin-only presence
-  aggregation, and route-capacity planning.
+  administration, emergency contacts, branding, and admin-only live-presence
+  aggregation by campus and zone. Route-capacity setup is not part of the
+  current admin workflow; any existing `campusRoutes` documents are retained.
 - Firestore rules and an earlier website build were deployed on December 2,
   2026. The subsequent dashboard layout refinements in this workspace have not
   yet been published to Hosting.
 - The Android application is a separate project. Its presence heartbeat,
   location, and alert behavior must be implemented and tested there; changes to
   this website do not update Android code.
-- The route-only estimate defaults to a 10-minute window (1-120 minutes).
-  Evacuation-site capacity is unknown. Verify routes, capacities, emergency
-  contacts, and public instructions with campus officials before a drill.
+- Live-presence counts include only recent, opt-in location shares and may not
+  include everyone on campus. Confirm actions using official emergency
+  procedures and emergency contacts.
 - Latest local verification: 8 unit tests passed, 18 Firestore rules tests
   passed against the emulator, and the production build succeeded. Passing
   local tests does not certify evacuation plans or guarantee deployment state.
@@ -1057,6 +1067,5 @@ start with `VITE_` and are in the project root.
 - Emergency contacts and evacuation instructions should be checked with the
   school/local authorities before real-world use. This is a school project,
   not a substitute for official emergency guidance.
-- Do not describe max-flow estimates, map markers, or evacuation areas as
-  certified/safest routes. Confirm capacities and guidance with campus
-  emergency officials.
+- Do not treat live-presence counts or map markers as a complete attendance
+  count or a certified evacuation plan.

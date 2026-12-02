@@ -1,10 +1,9 @@
-import { useEffect, useState } from "react";
-import { collection, deleteDoc, doc, serverTimestamp, setDoc, updateDoc } from "firebase/firestore";
+import { useState } from "react";
+import { collection, doc, serverTimestamp, setDoc, updateDoc } from "firebase/firestore";
 import MapPanel from "./MapPanel.jsx";
 import { campusMap } from "./config.js";
 import { db } from "./firebase.js";
 import { formatCoordinates } from "./reportConfidence.js";
-import RouteManagement from "./RouteManagement.jsx";
 
 const emptyCampusDraft = {
   name: "",
@@ -36,9 +35,6 @@ export default function CampusManagement({
   locations,
   locationsLoading,
   locationsError,
-  routes,
-  routesLoading,
-  routesError,
   onViewCampus,
 }) {
   const [selectedCampusId, setSelectedCampusId] = useState("");
@@ -56,19 +52,22 @@ export default function CampusManagement({
   const [locationError, setLocationError] = useState("");
   const [locationSuccess, setLocationSuccess] = useState("");
   const [locationPickMode, setLocationPickMode] = useState("");
+  const [pointPickerOpen, setPointPickerOpen] = useState(false);
+  const [pickedPoint, setPickedPoint] = useState(null);
+  const [pointPickerMapLocation, setPointPickerMapLocation] = useState(campusMap);
   const [locationActionError, setLocationActionError] = useState("");
 
   const activeCampuses = campuses.filter((campus) => campus.active !== false);
   const selectedCampus = activeCampuses.find((campus) => campus.id === selectedCampusId) || null;
   const selectedLocations = locations.filter((location) => location.campusId === selectedCampusId);
   const unassignedLocations = locations.filter((location) => !location.campusId);
-  const mapCenter = selectedCampus
-    ? { center: [selectedCampus.lat, selectedCampus.lng], zoom: 15 }
-    : { center: campusMap.center, zoom: campusMap.zoom };
 
-  useEffect(() => {
-    if (!selectedCampusId && activeCampuses.length > 0) setSelectedCampusId(activeCampuses[0].id);
-  }, [activeCampuses, selectedCampusId]);
+  function selectCampus(campusId) {
+    if (campusId === selectedCampusId) return;
+    setSelectedCampusId(campusId);
+    cancelLocationForm();
+    setLocationActionError("");
+  }
 
   function startNewCampus() {
     setCampusFormOpen(true);
@@ -99,11 +98,6 @@ export default function CampusManagement({
       return;
     }
 
-    if (locationPickMode === "point") {
-      setLocationDraft((current) => ({ ...current, lat: String(point.lat), lng: String(point.lng) }));
-      setLocationPickMode("");
-      return;
-    }
     if (locationPickMode === "area") {
       setLocationDraft((current) => {
         const lastPoint = current.coordinates[current.coordinates.length - 1];
@@ -112,6 +106,36 @@ export default function CampusManagement({
         return { ...current, coordinates: [...current.coordinates, point] };
       });
     }
+  }
+
+  function openPointPicker() {
+    const lat = Number(locationDraft.lat);
+    const lng = Number(locationDraft.lng);
+    const hasValidPoint = locationDraft.lat.trim() && locationDraft.lng.trim()
+      && Number.isFinite(lat) && lat >= -90 && lat <= 90
+      && Number.isFinite(lng) && lng >= -180 && lng <= 180;
+    const initialPoint = hasValidPoint ? { lat, lng } : null;
+
+    setPickedPoint(initialPoint);
+    setPointPickerMapLocation(initialPoint
+      ? { center: [initialPoint.lat, initialPoint.lng], zoom: 17 }
+      : { center: [selectedCampus.lat, selectedCampus.lng], zoom: 16 });
+    setPointPickerOpen(true);
+  }
+
+  function closePointPicker() {
+    setPointPickerOpen(false);
+    setPickedPoint(null);
+  }
+
+  function confirmPointPick() {
+    if (!pickedPoint) return;
+    setLocationDraft((current) => ({
+      ...current,
+      lat: String(pickedPoint.lat),
+      lng: String(pickedPoint.lng),
+    }));
+    closePointPicker();
   }
 
   async function saveCampus(event) {
@@ -147,7 +171,7 @@ export default function CampusManagement({
         updatedAt: serverTimestamp(),
         updatedBy: admin.uid,
       });
-      setSelectedCampusId(campusRef.id);
+      selectCampus(campusRef.id);
       setEditingCampusId("");
       setCampusFormOpen(false);
       setCampusDraft({ ...emptyCampusDraft });
@@ -172,6 +196,8 @@ export default function CampusManagement({
     setLocationSuccess("");
     setLocationActionError("");
     setLocationPickMode("");
+    setPointPickerOpen(false);
+    setPickedPoint(null);
   }
 
   function editLocation(location) {
@@ -188,6 +214,8 @@ export default function CampusManagement({
     setLocationFormOpen(true);
     setLocationError("");
     setLocationPickMode("");
+    setPointPickerOpen(false);
+    setPickedPoint(null);
   }
 
   async function assignUnassignedLocation(location) {
@@ -196,21 +224,14 @@ export default function CampusManagement({
     try {
       await updateDoc(doc(db, "evacuationLocations", location.id), {
         campusId: selectedCampus.id,
+        ...(!location.active ? {
+          inactiveAt: location.inactiveAt || location.updatedAt || serverTimestamp(),
+        } : {}),
         updatedAt: serverTimestamp(),
         updatedBy: admin.uid,
       });
     } catch (error) {
       setLocationActionError(`Could not assign this location: ${error.message}`);
-    }
-  }
-
-  async function deleteLocation(location) {
-    if (!window.confirm(`Delete "${location.name || "this location"}" from ${selectedCampus?.name}?`)) return;
-    setLocationActionError("");
-    try {
-      await deleteDoc(doc(db, "evacuationLocations", location.id));
-    } catch (error) {
-      setLocationActionError(`Could not delete this location: ${error.message}`);
     }
   }
 
@@ -254,6 +275,11 @@ export default function CampusManagement({
         name,
         description: locationDraft.description.trim(),
         active: locationDraft.active,
+        ...(!locationDraft.active ? {
+          inactiveAt: editingLocation?.active === false
+            ? editingLocation.inactiveAt || editingLocation.updatedAt || serverTimestamp()
+            : serverTimestamp(),
+        } : {}),
         ...geometry,
         createdAt: editingLocation?.createdAt || serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -263,6 +289,8 @@ export default function CampusManagement({
       setLocationFormOpen(false);
       setEditingLocation(null);
       setLocationPickMode("");
+      setPointPickerOpen(false);
+      setPickedPoint(null);
       setLocationSuccess(editingLocation ? "Campus location updated." : "Campus location added.");
     } catch (error) {
       setLocationError(`Could not save this location: ${error.message}`);
@@ -276,6 +304,8 @@ export default function CampusManagement({
     setEditingLocation(null);
     setLocationDraft(emptyLocationDraft());
     setLocationPickMode("");
+    setPointPickerOpen(false);
+    setPickedPoint(null);
     setLocationError("");
   }
 
@@ -285,29 +315,11 @@ export default function CampusManagement({
         <div>
           <p className="eyebrow">ADMINISTRATION</p>
           <h1>Campus management</h1>
-          <p className="muted">Create campuses and manage their evacuation points and areas.</p>
+          <p className="muted">Create campuses and manage their evacuation points.</p>
         </div>
         <button className="button button-primary" type="button" onClick={startNewCampus}>
           Add campus
         </button>
-      </section>
-
-      <section className="panel campus-overview-panel">
-        <div className="panel-heading">
-          <div><p className="eyebrow">CAMPUS NETWORK</p><h2>All campuses</h2></div>
-          <span className="count-pill count-green">{activeCampuses.length}</span>
-        </div>
-        <MapPanel
-          reports={[]}
-          alerts={[]}
-          evacuationLocations={[]}
-          draftLocation={null}
-          mapPickMode={campusPickMode ? "campus-center" : locationPickMode}
-          campusLocation={mapCenter}
-          campuses={activeCampuses}
-          fitAllCampuses
-          onMapPick={handleMapPick}
-        />
       </section>
 
       {(campusesError || campusError) && <StatusMessage>{campusesError || campusError}</StatusMessage>}
@@ -374,59 +386,99 @@ export default function CampusManagement({
         </section>
       )}
 
-      <section className="panel campus-list-panel">
-        <div className="panel-heading">
-          <div><p className="eyebrow">SAVED CAMPUSES</p><h2>Campuses</h2></div>
-        </div>
-        {campusesLoading ? (
-          <div className="loading-state"><span className="spinner" />Loading campuses...</div>
-        ) : campusesError ? (
-          <StatusMessage>{campusesError}</StatusMessage>
-        ) : activeCampuses.length === 0 ? (
-          <div className="empty-state compact-empty">
-            <strong>No campuses added yet</strong>
-            <p>Add a campus to start managing its points and areas.</p>
+      <div className="campus-network-layout">
+        <section className="panel campus-overview-panel">
+          <div className="panel-heading">
+            <div><p className="eyebrow">CAMPUS NETWORK</p><h2>All campuses</h2></div>
+            <span className="count-pill count-green">{activeCampuses.length}</span>
           </div>
-        ) : (
-          <div className="campus-card-list">
-            {activeCampuses.map((campus) => {
-              const campusLocations = locations.filter((location) => location.campusId === campus.id);
-              const pointCount = campusLocations.filter((location) => location.kind === "point").length;
-              const areaCount = campusLocations.filter((location) => location.kind === "area").length;
-              return (
-                <article className={`campus-card${campus.id === selectedCampusId ? " campus-card-selected" : ""}`} key={campus.id}>
-                  <button
-                    className="campus-card-select"
-                    type="button"
-                    onClick={() => setSelectedCampusId(campus.id)}
-                    aria-pressed={campus.id === selectedCampusId}
-                  >
-                    <strong>{campus.name}</strong>
-                    <span>{formatCoordinates(campus.lat, campus.lng)}</span>
-                    <small>{pointCount} point{pointCount === 1 ? "" : "s"} · {areaCount} area{areaCount === 1 ? "" : "s"}</small>
-                  </button>
-                  <div className="campus-card-actions">
-                    <button className="button button-quiet" type="button" onClick={() => onViewCampus(campus.id)}>
-                      View dashboard
+          <MapPanel
+            reports={[]}
+            alerts={[]}
+            evacuationLocations={[]}
+            draftLocation={locationFormOpen && locationDraft.kind === "area" ? locationDraft : null}
+            mapPickMode={campusPickMode ? "campus-center" : locationPickMode}
+            campusLocation={campusMap}
+            campuses={activeCampuses}
+            fitAllCampuses
+            showRecenterControl={false}
+            interactive={false}
+            zoomButtons
+            zoomStorageKey="smartdrill:campus-network-map:zoom"
+            onMapPick={handleMapPick}
+          />
+        </section>
+
+        <section className="panel campus-list-panel">
+          <div className="panel-heading">
+            <div><p className="eyebrow">SAVED CAMPUSES</p><h2>Campuses</h2></div>
+          </div>
+          {campusesLoading ? (
+            <div className="loading-state"><span className="spinner" />Loading campuses...</div>
+          ) : campusesError ? (
+            <StatusMessage>{campusesError}</StatusMessage>
+          ) : activeCampuses.length === 0 ? (
+            <div className="empty-state compact-empty">
+              <strong>No campuses added yet</strong>
+              <p>Add a campus to start managing its evacuation points.</p>
+            </div>
+          ) : (
+            <div className="campus-card-list">
+              {activeCampuses.map((campus) => {
+                const campusLocations = locations.filter((location) => location.campusId === campus.id);
+                const pointCount = campusLocations.filter((location) => location.kind === "point").length;
+                const areaCount = campusLocations.filter((location) => location.kind === "area").length;
+                return (
+                  <article className={`campus-card${campus.id === selectedCampusId ? " campus-card-selected" : ""}`} key={campus.id}>
+                    <button
+                      className="campus-card-select"
+                      type="button"
+                      onClick={() => selectCampus(campus.id)}
+                      aria-pressed={campus.id === selectedCampusId}
+                    >
+                      <strong>{campus.name}</strong>
+                      <span>{formatCoordinates(campus.lat, campus.lng)}</span>
+                      <small>
+                        {pointCount} point{pointCount === 1 ? "" : "s"} · {areaCount} area{areaCount === 1 ? "" : "s"}
+                        {" · "}
+                        {campus.id === selectedCampusId ? "Selected for management" : "Click to manage"}
+                      </small>
                     </button>
-                    <button className="button button-quiet" type="button" onClick={() => editCampus(campus)}>Rename / edit</button>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-        )}
-      </section>
+                    <div className="campus-card-actions">
+                      <button className="button button-quiet" type="button" onClick={() => onViewCampus(campus.id)}>
+                        View dashboard
+                      </button>
+                      <button className="button button-quiet" type="button" onClick={() => editCampus(campus)}>Rename / edit</button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      </div>
 
       <section className="panel campus-locations-panel">
         <div className="panel-heading evacuation-heading">
           <div>
             <p className="eyebrow">EVACUATION LOCATIONS</p>
             <h2>{selectedCampus ? selectedCampus.name : "Select a campus"}</h2>
+            <label className="campus-management-select" htmlFor="managed-campus-select">
+              <span>Campus for locations and routes</span>
+              <select
+                id="managed-campus-select"
+                value={selectedCampusId}
+                onChange={(event) => selectCampus(event.target.value)}
+              >
+                <option value="">Select a campus</option>
+                {activeCampuses.map((campus) => (
+                  <option key={campus.id} value={campus.id}>{campus.name}</option>
+                ))}
+              </select>
+            </label>
           </div>
           <div className="evacuation-heading-actions">
-            <button className="button button-quiet" type="button" disabled={!selectedCampus} onClick={() => startNewLocation("point")}>Add point</button>
-            <button className="button button-primary" type="button" disabled={!selectedCampus} onClick={() => startNewLocation("area")}>Add area</button>
+            <button className="button button-primary" type="button" disabled={!selectedCampus} onClick={() => startNewLocation("point")}>Add point</button>
           </div>
         </div>
         {locationsError && <StatusMessage>{locationsError}</StatusMessage>}
@@ -435,14 +487,17 @@ export default function CampusManagement({
         {locationsLoading ? (
           <div className="loading-state"><span className="spinner" />Loading campus locations...</div>
         ) : (
-          <div className="evacuation-layout">
+          <div className={`evacuation-layout${locationFormOpen && selectedCampus ? " evacuation-layout-editing" : ""}`}>
             <div className="evacuation-list">
               {!selectedCampus ? (
-                <div className="empty-state compact-empty"><strong>Add or select a campus first</strong></div>
+                <div className="empty-state compact-empty">
+                  <strong>Select a campus to manage its evacuation locations</strong>
+                  <p>Choose a campus above to view or add its evacuation points.</p>
+                </div>
               ) : selectedLocations.length === 0 ? (
                 <div className="empty-state compact-empty">
-                  <strong>No locations for this campus</strong>
-                  <p>Add a point or draw an area on the map.</p>
+                  <strong>No evacuation points for this campus yet</strong>
+                  <p>Add a point to mark a safe location on the map.</p>
                 </div>
               ) : selectedLocations.map((location) => (
                 <article className="evacuation-card" key={location.id}>
@@ -463,7 +518,6 @@ export default function CampusManagement({
                   </span>
                   <div className="location-card-actions">
                     <button className="button button-quiet evacuation-edit" type="button" onClick={() => editLocation(location)}>Edit</button>
-                    <button className="button button-danger evacuation-edit" type="button" onClick={() => deleteLocation(location)}>Delete</button>
                   </div>
                 </article>
               ))}
@@ -478,6 +532,28 @@ export default function CampusManagement({
                       </button>
                     </div>
                   ))}
+                </section>
+              )}
+              {selectedCampus && (
+                <section className="evacuation-preview" aria-label="Campus map">
+                  <div className="evacuation-preview-heading">
+                    <h3>Campus map</h3>
+                    <span>{selectedLocations.length} location{selectedLocations.length === 1 ? "" : "s"}</span>
+                  </div>
+                  <div className="evacuation-preview-map">
+                    <MapPanel
+                      reports={[]}
+                      alerts={[]}
+                      evacuationLocations={selectedLocations}
+                      campusLocation={{ center: [selectedCampus.lat, selectedCampus.lng], zoom: 15 }}
+                      campuses={[selectedCampus]}
+                      fitEvacuationLocations
+                      interactive={false}
+                      zoomButtons
+                      zoomStorageKey={`smartdrill:campus-map:${selectedCampus.id}:zoom`}
+                      showRecenterControl={false}
+                    />
+                  </div>
                 </section>
               )}
             </div>
@@ -525,8 +601,8 @@ export default function CampusManagement({
                       onChange={(event) => setLocationDraft((current) => ({ ...current, lng: event.target.value }))}
                       required
                     />
-                    <button className="button button-quiet map-pick-button" type="button" onClick={() => setLocationPickMode((mode) => mode === "point" ? "" : "point")}>
-                      {locationPickMode === "point" ? "Cancel map pick" : "Pick point on map"}
+                    <button className="button button-quiet map-pick-button" type="button" onClick={openPointPicker}>
+                      Pick point on map
                     </button>
                   </div>
                 ) : (
@@ -561,14 +637,43 @@ export default function CampusManagement({
           </div>
         )}
       </section>
-      <RouteManagement
-        admin={admin}
-        campus={selectedCampus}
-        routes={routes}
-        routesLoading={routesLoading}
-        routesError={routesError}
-        evacuationLocations={locations}
-      />
+      {pointPickerOpen && selectedCampus && (
+        <div className="point-picker-overlay">
+          <section className="point-picker-dialog" role="dialog" aria-modal="true" aria-labelledby="point-picker-title">
+            <div className="point-picker-heading">
+              <div>
+                <p className="eyebrow">EVACUATION POINT</p>
+                <h2 id="point-picker-title">Choose a point on the map</h2>
+                <p>Click the map to place or move the marker. Zoom and drag to find the right spot.</p>
+              </div>
+              <button className="button button-quiet" type="button" onClick={closePointPicker}>Close</button>
+            </div>
+            <MapPanel
+              reports={[]}
+              alerts={[]}
+              evacuationLocations={[]}
+              draftLocation={pickedPoint ? { kind: "point", ...pickedPoint } : null}
+              mapPickMode="point"
+              lockMapWhilePicking={false}
+              campusLocation={pointPickerMapLocation}
+              campuses={[selectedCampus]}
+              showRecenterControl={false}
+              onMapPick={setPickedPoint}
+            />
+            <p className={`point-picker-selection${pickedPoint ? " point-picker-selection-ready" : ""}`} aria-live="polite">
+              {pickedPoint
+                ? `Selected: ${pickedPoint.lat.toFixed(6)}, ${pickedPoint.lng.toFixed(6)}`
+                : "No point selected yet"}
+            </p>
+            <div className="point-picker-actions">
+              <button className="button button-quiet" type="button" onClick={closePointPicker}>Cancel</button>
+              <button className="button button-primary" type="button" onClick={confirmPointPick} disabled={!pickedPoint}>
+                Confirm point
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
     </main>
   );
 }

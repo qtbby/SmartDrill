@@ -26,7 +26,6 @@ import { auth, db, firebaseConfigError } from "./firebase.js";
 import { formatCoordinates, formatReportTime, getNearbyUniqueUserCount } from "./reportConfidence.js";
 import { getReportCampusId } from "./campusRouting.js";
 import { aggregatePresenceByZone, getFreshPresence } from "./utils/activePresence.js";
-import { calculateMaxFlow } from "./utils/maxFlowCalculator.js";
 import { optimizeLogoForFirestore } from "./logoImage.js";
 
 function Login({ onLogin, error, loading, logoUrl }) {
@@ -90,16 +89,6 @@ function Login({ onLogin, error, loading, logoUrl }) {
 
 function StatusMessage({ children, kind = "error" }) {
   return <p className={`status-message status-${kind}`} role={kind === "error" ? "alert" : "status"}>{children}</p>;
-}
-
-function formatBalancedSteps(result) {
-  const steps = result.guidance.map((item) =>
-    `${item.zone}: direct approximately ${Math.round(item.peopleInWindow)} people via ${item.routeNames.join(" → ")} to ${item.locationName}.`,
-  );
-  if (result.unservedZones.length > 0) {
-    steps.push("Some evacuees have no configured safe-capacity route; coordinate directly with emergency staff before directing them.");
-  }
-  return steps;
 }
 
 function ContactCard({
@@ -192,9 +181,9 @@ function Dashboard({ admin, onLogout, logoUrl, onLogoChange }) {
   const settingsMenuRef = useRef(null);
   const [reports, setReports] = useState([]);
   const [reviewedReports, setReviewedReports] = useState([]);
+  const [auditLogExpanded, setAuditLogExpanded] = useState(false);
   const [alerts, setAlerts] = useState([]);
   const [campuses, setCampuses] = useState([]);
-  const [campusRoutes, setCampusRoutes] = useState([]);
   const [activePresence, setActivePresence] = useState([]);
   const [evacuationLocations, setEvacuationLocations] = useState([]);
   const [contacts, setContacts] = useState(emergencyContacts);
@@ -202,7 +191,6 @@ function Dashboard({ admin, onLogout, logoUrl, onLogoChange }) {
   const [reviewedReportsLoading, setReviewedReportsLoading] = useState(true);
   const [alertsLoading, setAlertsLoading] = useState(true);
   const [campusesLoading, setCampusesLoading] = useState(true);
-  const [routesLoading, setRoutesLoading] = useState(true);
   const [presenceLoading, setPresenceLoading] = useState(true);
   const [evacuationLoading, setEvacuationLoading] = useState(true);
   const [contactsLoading, setContactsLoading] = useState(true);
@@ -210,7 +198,6 @@ function Dashboard({ admin, onLogout, logoUrl, onLogoChange }) {
   const [reviewedReportsError, setReviewedReportsError] = useState("");
   const [alertsError, setAlertsError] = useState("");
   const [campusesError, setCampusesError] = useState("");
-  const [routesError, setRoutesError] = useState("");
   const [presenceError, setPresenceError] = useState("");
   const [evacuationError, setEvacuationError] = useState("");
   const [contactsError, setContactsError] = useState("");
@@ -237,12 +224,8 @@ function Dashboard({ admin, onLogout, logoUrl, onLogoChange }) {
   const [activeView, setActiveView] = useState("dashboard");
   const [presenceNow, setPresenceNow] = useState(Date.now());
   const [approvalPreviewReport, setApprovalPreviewReport] = useState(null);
-  const [approvalFlowPreview, setApprovalFlowPreview] = useState(null);
   const [approvalStepsDraft, setApprovalStepsDraft] = useState("");
   const [approvalError, setApprovalError] = useState("");
-  const [evacuationWindowMinutes, setEvacuationWindowMinutes] = useState(10);
-  const [evacuationWindowDraft, setEvacuationWindowDraft] = useState("10");
-  const [evacuationWindowError, setEvacuationWindowError] = useState("");
 
   useEffect(() => {
     if (!settingsMenuOpen) return undefined;
@@ -273,20 +256,6 @@ function Dashboard({ admin, onLogout, logoUrl, onLogoChange }) {
       (error) => {
         setCampusesError(`Could not load campuses: ${error.message}`);
         setCampusesLoading(false);
-      },
-    );
-    const stopCampusRoutes = onSnapshot(
-      collection(db, "campusRoutes"),
-      (snapshot) => {
-        const nextRoutes = snapshot.docs.map((route) => ({ id: route.id, ...route.data() }));
-        nextRoutes.sort((first, second) => (first.name || "").localeCompare(second.name || ""));
-        setCampusRoutes(nextRoutes);
-        setRoutesLoading(false);
-        setRoutesError("");
-      },
-      (error) => {
-        setRoutesError(`Could not load campus routes: ${error.message}`);
-        setRoutesLoading(false);
       },
     );
     const stopActivePresence = onSnapshot(
@@ -385,7 +354,6 @@ function Dashboard({ admin, onLogout, logoUrl, onLogoChange }) {
 
     return () => {
       stopCampuses();
-      stopCampusRoutes();
       stopActivePresence();
       stopReports();
       stopReviewedReports();
@@ -425,7 +393,8 @@ function Dashboard({ admin, onLogout, logoUrl, onLogoChange }) {
   const activeCampusIds = new Set(activeCampuses.map((campus) => campus.id));
   const visiblePresence = getFreshPresence(activePresence, selectedCampusId, presenceNow)
     .filter((record) => activeCampusIds.has(record.campusId));
-  const visiblePresenceZones = aggregatePresenceByZone(visiblePresence, activeCampuses);
+  const visiblePresenceZones = aggregatePresenceByZone(visiblePresence, activeCampuses)
+    .sort((first, second) => second.count - first.count || first.zone.localeCompare(second.zone));
   const selectedCampusPresenceCount = visiblePresence.length;
   const visibleMapCampuses = selectedCampusId === "all"
     ? activeCampuses
@@ -436,78 +405,26 @@ function Dashboard({ admin, onLogout, logoUrl, onLogoChange }) {
     : { center: campusMap.center, zoom: campusMap.zoom };
   const getReportCampusName = (report) =>
     activeCampuses.find((campus) => campus.id === getReportCampus(report))?.name || "Unassigned";
-
-  function getCampusFlow(campusId) {
-    const campusPresence = getFreshPresence(activePresence, campusId, presenceNow)
-      .filter((record) => activeCampusIds.has(record.campusId));
-    const zones = aggregatePresenceByZone(campusPresence, activeCampuses)
-      .filter((zone) => zone.campusId === campusId)
-      .map(({ zone, count }) => ({ zone, count }));
-    return calculateMaxFlow({
-      zoneCounts: zones,
-      routes: campusRoutes.filter((route) => route.campusId === campusId),
-      evacuationLocations: evacuationLocations.filter((location) =>
-        location.campusId === campusId && location.active !== false),
-      windowMinutes: evacuationWindowMinutes,
-    });
-  }
-
-  useEffect(() => {
-    if (!approvalPreviewReport) return;
-    const campusId = getReportCampus(approvalPreviewReport);
-    const result = campusId
-      ? getCampusFlow(campusId)
-      : calculateMaxFlow({ zoneCounts: [], routes: [], evacuationLocations: [], windowMinutes: evacuationWindowMinutes });
-    setApprovalFlowPreview(result);
-  }, [approvalPreviewReport, campuses, activePresence, campusRoutes, evacuationLocations, presenceNow, evacuationWindowMinutes]);
-
-  function updateEvacuationWindow(event) {
-    const value = event.target.value;
-    setEvacuationWindowDraft(value);
-    const minutes = Number(value);
-    if (!/^\d+$/.test(value) || !Number.isInteger(minutes) || minutes < 1 || minutes > 120) {
-      setEvacuationWindowError("Choose a whole number from 1 to 120 minutes.");
-      return;
-    }
-    setEvacuationWindowMinutes(minutes);
-    setEvacuationWindowError("");
-  }
-
-  const flowCampusIds = selectedCampusId === "all"
-    ? activeCampuses.map((campus) => campus.id)
-    : [selectedCampusId];
-  const campusFlowResults = flowCampusIds.map((campusId) => ({
-    campusId,
-    campusName: activeCampuses.find((campus) => campus.id === campusId)?.name || campusId,
-    result: getCampusFlow(campusId),
-  }));
-  const dashboardFlow = {
-    totalPeople: campusFlowResults.reduce((sum, item) => sum + item.result.totalPeople, 0),
-    totalFlowInWindow: campusFlowResults.reduce((sum, item) => sum + item.result.totalFlowInWindow, 0),
-    totalDemandPerMinute: campusFlowResults.reduce((sum, item) => sum + item.result.totalDemandPerMinute, 0),
-    allDemandRouted: campusFlowResults.length > 0 && campusFlowResults.every((item) => item.result.allDemandRouted),
-    hasConfiguredRoutes: campusFlowResults.length > 0
-      && campusFlowResults.every((item) => item.result.hasConfiguredRoutes),
-    bottlenecks: campusFlowResults.flatMap((item) => item.result.bottlenecks.map((bottleneck) => ({
-      ...bottleneck,
-      campusName: item.campusName,
-    }))),
-  };
+  const approvalCampusId = approvalPreviewReport ? getReportCampus(approvalPreviewReport) : "";
+  const approvalPresenceZones = approvalCampusId
+    ? aggregatePresenceByZone(
+      getFreshPresence(activePresence, approvalCampusId, presenceNow)
+        .filter((record) => activeCampusIds.has(record.campusId)),
+      activeCampuses,
+    )
+      .filter((zone) => zone.campusId === approvalCampusId)
+      .sort((first, second) => second.count - first.count || first.zone.localeCompare(second.zone))
+    : [];
+  const approvalPresenceCount = approvalPresenceZones.reduce((sum, zone) => sum + zone.count, 0);
 
   function openApprovalPreview(report) {
-    const campusId = getReportCampus(report);
-    const result = campusId
-      ? getCampusFlow(campusId)
-      : calculateMaxFlow({ zoneCounts: [], routes: [], evacuationLocations: [], windowMinutes: evacuationWindowMinutes });
     setApprovalPreviewReport(report);
-    setApprovalFlowPreview(result);
     setApprovalStepsDraft("Follow directions from school staff and local emergency services.");
     setApprovalError("");
   }
 
   function closeApprovalPreview() {
     setApprovalPreviewReport(null);
-    setApprovalFlowPreview(null);
     setApprovalStepsDraft("");
     setApprovalError("");
   }
@@ -555,7 +472,7 @@ function Dashboard({ admin, onLogout, logoUrl, onLogoChange }) {
     }
   }
 
-  async function approveReportWithFlow(event) {
+  async function approveReportWithInstructions(event) {
     event.preventDefault();
     if (!approvalPreviewReport) return;
     const steps = approvalStepsDraft.split(/\r?\n/).map((step) => step.trim()).filter(Boolean);
@@ -896,9 +813,6 @@ function Dashboard({ admin, onLogout, logoUrl, onLogoChange }) {
           locations={evacuationLocations}
           locationsLoading={evacuationLoading}
           locationsError={evacuationError}
-          routes={campusRoutes}
-          routesLoading={routesLoading}
-          routesError={routesError}
           onViewCampus={(campusId) => {
             setSelectedCampusId(campusId);
             setActiveView("dashboard");
@@ -910,7 +824,7 @@ function Dashboard({ admin, onLogout, logoUrl, onLogoChange }) {
           <div>
             <p className="eyebrow">{selectedCampus?.name || "CAMPUS NETWORK"}</p>
             <h1>Emergency overview</h1>
-            <p className="muted">Review distress reports and active alerts by campus.</p>
+            <p className="muted">Review distress reports and monitor shared live locations by campus.</p>
           </div>
           <div className="dashboard-campus-controls">
             <label htmlFor="dashboard-campus">View campus</label>
@@ -1087,7 +1001,11 @@ function Dashboard({ admin, onLogout, logoUrl, onLogoChange }) {
         <div className="dashboard-insights-grid">
           <section className="panel presence-panel">
             <div className="panel-heading">
-              <div><p className="eyebrow">LIVE LOCATION SHARING</p><h2>Active evacuee density</h2></div>
+              <div>
+                <p className="eyebrow">LIVE LOCATION SHARING</p>
+                <h2>People sharing location by zone</h2>
+                <p className="muted">Updates automatically. Counts include only people sharing their location in the last 10 minutes.</p>
+              </div>
               <span className="count-pill count-green">{presenceLoading ? "…" : selectedCampusPresenceCount}</span>
             </div>
             {presenceLoading ? (
@@ -1097,7 +1015,7 @@ function Dashboard({ admin, onLogout, logoUrl, onLogoChange }) {
             ) : visiblePresenceZones.length === 0 ? (
               <div className="empty-state compact-empty">
                 <strong>No fresh location shares</strong>
-                <p>Only user-shared locations updated within the last 10 minutes are counted.</p>
+                <p>People appear here after sharing their location. This count may not include everyone on campus.</p>
               </div>
             ) : (
               <div className="presence-zone-list">
@@ -1110,56 +1028,6 @@ function Dashboard({ admin, onLogout, logoUrl, onLogoChange }) {
               </div>
             )}
           </section>
-          <section className="panel flow-status-panel">
-            <div className="panel-heading">
-              <div><p className="eyebrow">{evacuationWindowMinutes}-MINUTE PLANNING WINDOW</p><h2>Max-flow throughput</h2></div>
-            </div>
-            <div className="flow-status-content">
-              <label className="flow-window-control" htmlFor="evacuation-window">
-                Planning window (minutes)
-                <input id="evacuation-window" type="number" min="1" max="120" step="1"
-                  value={evacuationWindowDraft} onChange={updateEvacuationWindow} />
-              </label>
-              {evacuationWindowError && (
-                <StatusMessage>{evacuationWindowError} The displayed estimate uses the last valid window.</StatusMessage>
-              )}
-              {routesLoading || presenceLoading ? (
-                <div className="loading-state"><span className="spinner" />Calculating configured routes...</div>
-              ) : (
-                <>
-                  <div className="flow-status-metrics">
-                    <span>Fresh evacuees<strong>{dashboardFlow.totalPeople.toLocaleString()}</strong></span>
-                    <span>Route throughput<strong>{Math.floor(dashboardFlow.totalFlowInWindow).toLocaleString()} / {evacuationWindowMinutes} min</strong></span>
-                  </div>
-                  {presenceError ? (
-                    <StatusMessage>Live presence is unavailable; throughput cannot be estimated: {presenceError}</StatusMessage>
-                  ) : routesError ? (
-                    <StatusMessage>Route data is unavailable; throughput cannot be estimated: {routesError}</StatusMessage>
-                  ) : !dashboardFlow.hasConfiguredRoutes ? (
-                    <div className="route-setup-message" role="status">
-                      <div>
-                        <strong>Route setup needed</strong>
-                        <p>Add this campus’s walkway capacities in Campus management to calculate throughput.</p>
-                      </div>
-                      <button className="button button-quiet" type="button" onClick={() => setActiveView("campuses")}>
-                        Configure routes
-                      </button>
-                    </div>
-                  ) : dashboardFlow.totalPeople === 0 ? (
-                    <StatusMessage>No fresh evacuee positions are available to estimate current demand.</StatusMessage>
-                  ) : !dashboardFlow.allDemandRouted ? (
-                    <StatusMessage>
-                      Configured routes can route about {Math.floor(dashboardFlow.totalFlowInWindow)} of {dashboardFlow.totalPeople} people within {evacuationWindowMinutes} minutes.
-                      {dashboardFlow.bottlenecks.length > 0 && ` Bottleneck: ${dashboardFlow.bottlenecks[0].routeName} carries ${dashboardFlow.bottlenecks[0].flowPerMinute} of ${dashboardFlow.bottlenecks[0].capacityPerMinute} people/min while estimated demand is ${dashboardFlow.totalDemandPerMinute.toFixed(1)} people/min.`}
-                    </StatusMessage>
-                  ) : (
-                    <StatusMessage kind="success">Configured routes can carry current estimated demand within {evacuationWindowMinutes} minutes.</StatusMessage>
-                  )}
-                  <p className="route-capacity-notice">Evacuation-site capacity is unknown. This is a route-only estimate, not a safety certification.</p>
-                </>
-              )}
-            </div>
-          </section>
         </div>
 
         <section className="panel review-history-panel">
@@ -1171,6 +1039,15 @@ function Dashboard({ admin, onLogout, logoUrl, onLogoChange }) {
             </div>
             <div className="review-history-actions">
               <span className="count-pill">{reviewedReportsLoading ? "…" : visibleReviewedReports.length}</span>
+              <button
+                className="button button-quiet"
+                type="button"
+                aria-expanded={auditLogExpanded}
+                aria-controls="reviewed-sos-history"
+                onClick={() => setAuditLogExpanded((expanded) => !expanded)}
+              >
+                {auditLogExpanded ? "Collapse log" : "Expand log"}
+              </button>
               <button
                 className="button button-quiet"
                 type="button"
@@ -1189,49 +1066,51 @@ function Dashboard({ admin, onLogout, logoUrl, onLogoChange }) {
               </button>
             </div>
           </div>
-          {reviewedReportsLoading ? (
-            <div className="loading-state"><span className="spinner" />Loading reviewed reports...</div>
-          ) : reviewedReportsError ? (
-            <StatusMessage>{reviewedReportsError}</StatusMessage>
-          ) : visibleReviewedReports.length === 0 ? (
-            <div className="empty-state compact-empty"><strong>No reviewed reports yet</strong><p>Approved or rejected reports will be recorded here.</p></div>
-          ) : (
-            <div className="review-history-list">
-              {visibleReviewedReports.map((report) => (
-                <article className="review-history-item" key={report.id}>
-                  <div className="review-history-main">
-                    <div className="review-history-title">
-                      <span className={`review-decision decision-${report.status}`}>{report.status}</span>
-                      <strong>{report.type}</strong>
-                      <time>{formatReportTime(report.reviewedAt)}</time>
+          <div id="reviewed-sos-history" hidden={!auditLogExpanded}>
+            {reviewedReportsLoading ? (
+              <div className="loading-state"><span className="spinner" />Loading reviewed reports...</div>
+            ) : reviewedReportsError ? (
+              <StatusMessage>{reviewedReportsError}</StatusMessage>
+            ) : visibleReviewedReports.length === 0 ? (
+              <div className="empty-state compact-empty"><strong>No reviewed reports yet</strong><p>Approved or rejected reports will be recorded here.</p></div>
+            ) : (
+              <div className="review-history-list">
+                {visibleReviewedReports.map((report) => (
+                  <article className="review-history-item" key={report.id}>
+                    <div className="review-history-main">
+                      <div className="review-history-title">
+                        <span className={`review-decision decision-${report.status}`}>{report.status}</span>
+                        <strong>{report.type}</strong>
+                        <time>{formatReportTime(report.reviewedAt)}</time>
+                      </div>
+                      <p>{formatCoordinates(report.lat, report.lng)} <span>·</span> Reported {formatReportTime(report.createdAt)}</p>
+                      <small>Campus: {getReportCampusName(report)}</small>
+                      {!report.campusId && !getReportCampus(report) && activeCampuses.length > 0 && (
+                        <label className="report-campus-assignment">
+                          Assign campus
+                          <select
+                            defaultValue=""
+                            onChange={(event) => assignReportToCampus(report, event.target.value)}
+                          >
+                            <option value="" disabled>Select campus</option>
+                            {activeCampuses.map((campus) => <option key={campus.id} value={campus.id}>{campus.name}</option>)}
+                          </select>
+                        </label>
+                      )}
+                      <small>Reporter UID: {report.userId || "Unavailable"} · Reviewed by: {report.reviewedBy || "Unavailable"}</small>
                     </div>
-                    <p>{formatCoordinates(report.lat, report.lng)} <span>·</span> Reported {formatReportTime(report.createdAt)}</p>
-                    <small>Campus: {getReportCampusName(report)}</small>
-                    {!report.campusId && !getReportCampus(report) && activeCampuses.length > 0 && (
-                      <label className="report-campus-assignment">
-                        Assign campus
-                        <select
-                          defaultValue=""
-                          onChange={(event) => assignReportToCampus(report, event.target.value)}
-                        >
-                          <option value="" disabled>Select campus</option>
-                          {activeCampuses.map((campus) => <option key={campus.id} value={campus.id}>{campus.name}</option>)}
-                        </select>
-                      </label>
-                    )}
-                    <small>Reporter UID: {report.userId || "Unavailable"} · Reviewed by: {report.reviewedBy || "Unavailable"}</small>
-                  </div>
-                  <button
-                    className="button button-danger history-delete-button"
-                    type="button"
-                    onClick={() => requestDeleteReviewedReport(report)}
-                  >
-                    Delete log
-                  </button>
-                </article>
-              ))}
-            </div>
-          )}
+                    <button
+                      className="button button-danger history-delete-button"
+                      type="button"
+                      onClick={() => requestDeleteReviewedReport(report)}
+                    >
+                      Delete log
+                    </button>
+                  </article>
+                ))}
+              </div>
+            )}
+          </div>
         </section>
 
         <section className="panel map-panel">
@@ -1241,7 +1120,7 @@ function Dashboard({ admin, onLogout, logoUrl, onLogoChange }) {
               <span><i className="legend-dot legend-report" />Pending report</span>
               <span><i className="legend-dot legend-alert" />Active alert</span>
               <span><i className="legend-dot legend-evacuation" />Evacuation location</span>
-              <span><i className="legend-dot legend-presence" />Active evacuee density</span>
+              <span><i className="legend-dot legend-presence" />Shared live locations</span>
             </div>
           </div>
           <MapPanel
@@ -1275,7 +1154,7 @@ function Dashboard({ admin, onLogout, logoUrl, onLogoChange }) {
             visibleEvacuationLocations.length === 0 ? (
               <div className="empty-state compact-empty">
                 <strong>No evacuation locations for this view</strong>
-                <p>Add points and areas from Campus management.</p>
+                <p>Add points from Campus management.</p>
               </div>
             ) : (
               <div className="evacuation-list evacuation-readonly-list">
@@ -1331,62 +1210,42 @@ function Dashboard({ admin, onLogout, logoUrl, onLogoChange }) {
         <footer className="dashboard-footer">Smart Drill <span>·</span> Stay Smart, Stay Safe</footer>
       </main>
       )}
-      {approvalPreviewReport && approvalFlowPreview && (
+      {approvalPreviewReport && (
         <div className="approval-preview-overlay">
           <form
             className="approval-preview-dialog"
-            onSubmit={approveReportWithFlow}
+            onSubmit={approveReportWithInstructions}
             role="dialog"
             aria-modal="true"
             aria-labelledby="approval-preview-title"
           >
-            <p className="eyebrow">DISTRESS REVIEW & EVACUATION PREVIEW</p>
+            <p className="eyebrow">REPORT REVIEW & LIVE PRESENCE</p>
             <h2 id="approval-preview-title">Approve {approvalPreviewReport.type} report and publish alert?</h2>
             <p>
-              Current estimate: {approvalFlowPreview.totalPeople} active evacuees,
-              {` ${approvalFlowPreview.totalDemandPerMinute.toFixed(1)} people/min demand`}
-              {" "}over a {evacuationWindowMinutes}-minute planning window.
-              {" "}Configured route throughput: {approvalFlowPreview.totalFlowInWindow.toFixed(0)} people.
+              {approvalCampusId
+                ? presenceLoading
+                  ? `Loading live location shares for ${getReportCampusName(approvalPreviewReport)}...`
+                  : `Live location shares for ${getReportCampusName(approvalPreviewReport)}: ${approvalPresenceCount} ${approvalPresenceCount === 1 ? "person" : "people"} across ${approvalPresenceZones.length} ${approvalPresenceZones.length === 1 ? "zone" : "zones"}.`
+                : "This report is not assigned to a campus, so campus live-location counts are unavailable."}
             </p>
-            {(presenceLoading || routesLoading) && (
-              <StatusMessage>Presence and route data are still loading; wait for updates before using any estimate.</StatusMessage>
+            {presenceLoading && <StatusMessage>Loading recent location shares...</StatusMessage>}
+            {presenceError && <StatusMessage>Live locations are unavailable: {presenceError}</StatusMessage>}
+            {!presenceLoading && !presenceError && approvalCampusId && approvalPresenceZones.length === 0 && (
+              <StatusMessage>No fresh location shares are available for this campus.</StatusMessage>
             )}
-            {approvalFlowPreview.totalPeople === 0 && !presenceLoading && !presenceError && (
-              <StatusMessage>No fresh shared locations are available for this campus, so current crowd demand cannot be estimated.</StatusMessage>
+            {approvalPresenceZones.length > 0 && (
+              <div className="approval-presence-zones" aria-label="Current shared locations by zone">
+                {approvalPresenceZones.map((zone) => (
+                  <div className="approval-presence-zone" key={`${zone.campusId}-${zone.zone}`}>
+                    <span>{zone.zone}</span>
+                    <strong>{zone.count}</strong>
+                  </div>
+                ))}
+              </div>
             )}
-            {!approvalFlowPreview.hasConfiguredRoutes && (
-              <StatusMessage>
-                No complete configured route network is available for this report’s campus. Auto-balanced guidance is unavailable.
-              </StatusMessage>
-            )}
-            {approvalFlowPreview.bottlenecks.map((bottleneck, index) => (
-              <StatusMessage key={`${bottleneck.routeName}-${index}`}>
-                Bottleneck at {bottleneck.routeName}: carrying {bottleneck.flowPerMinute} of {bottleneck.capacityPerMinute} people/min; total campus demand is {approvalFlowPreview.totalDemandPerMinute.toFixed(1)} people/min
-                {bottleneck.campusName ? ` (${bottleneck.campusName})` : ""}.
-              </StatusMessage>
-            ))}
-            {!approvalFlowPreview.allDemandRouted && approvalFlowPreview.hasConfiguredRoutes && (
-              <StatusMessage>
-                Configured routes cannot serve all estimated demand within {evacuationWindowMinutes} minutes.
-                Check the route graph and coordinate with emergency staff.
-              </StatusMessage>
-            )}
-            <StatusMessage>
-              Evacuation-site capacity is unknown. This route-only estimate does not certify site safety or occupancy.
-            </StatusMessage>
-            {presenceError && <StatusMessage>{presenceError}</StatusMessage>}
-            <div className="approval-preview-actions">
-              <button
-                className="button button-quiet"
-                type="button"
-                disabled={presenceLoading || routesLoading || Boolean(presenceError || routesError || evacuationWindowError)
-                  || !approvalFlowPreview.hasConfiguredRoutes || approvalFlowPreview.guidance.length === 0}
-                onClick={() => setApprovalStepsDraft(formatBalancedSteps(approvalFlowPreview).join("\n"))}
-              >
-                Auto-balance guidance
-              </button>
-            </div>
-            <p className="muted">Guidance is based on a live snapshot and may become outdated as people move. Recalculate before relying on it.</p>
+            <p className="muted">
+              Counts include only people sharing their location during the last 10 minutes, so they may not represent everyone on campus. Use your emergency response procedures and radio to coordinate assistance.
+            </p>
             <label htmlFor="approval-alert-steps">Alert evacuation instructions (editable)</label>
             <textarea
               id="approval-alert-steps"

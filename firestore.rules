@@ -172,7 +172,7 @@ service cloud.firestore {
       let data = request.resource.data;
       return data.keys().hasOnly([
           'campusId', 'kind', 'name', 'description', 'active', 'lat', 'lng',
-          'coordinates', 'createdAt', 'updatedAt', 'updatedBy'
+          'coordinates', 'inactiveAt', 'createdAt', 'updatedAt', 'updatedBy'
         ])
         && data.keys().hasAll([
           'kind', 'name', 'description', 'active', 'createdAt', 'updatedAt', 'updatedBy'
@@ -184,6 +184,12 @@ service cloud.firestore {
         && data.createdAt is timestamp
         && data.updatedAt == request.time
         && data.updatedBy == request.auth.uid
+        && (
+          (data.active && !data.keys().hasAny(['inactiveAt']))
+          || (!data.active
+            && data.keys().hasAll(['inactiveAt'])
+            && data.inactiveAt is timestamp)
+        )
         && (!data.keys().hasAny(['campusId']) || validActiveCampusId(data.campusId))
         && (
           (data.kind == 'point'
@@ -306,7 +312,7 @@ service cloud.firestore {
       // Only admins can manage evacuation points and areas.
       allow create, update: if isAdmin() && validEvacuationLocation();
 
-      allow delete: if isAdmin();
+      allow delete: if false;
     }
 
     match /emergencyContacts/{contactId} {
