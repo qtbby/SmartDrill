@@ -10,6 +10,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -327,24 +328,57 @@ fun MapScreen(
                     onEvacuationSelected = { selectedEvacuation = it }
                 )
 
-                // Subtle, non-distracting toggle button for Live Math & Algorithm Stream
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                    horizontalArrangement = Arrangement.Center
+                // Sleek, professional UI Toggle Button for Real-Time Math Stream
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 12.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFF1E293B).copy(alpha = 0.9f))
+                        .border(1.dp, Color(0xFF334155), RoundedCornerShape(12.dp))
+                        .clickable { showLiveFormulas = !showLiveFormulas }
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
                 ) {
-                    TextButton(
-                        onClick = { showLiveFormulas = !showLiveFormulas }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF065F46)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("⚡", fontSize = 13.sp)
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = "Real-Time Algorithm Engine",
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = if (showLiveFormulas) "Tap to collapse formula stream" else "Tap to inspect live math calculations",
+                                    color = Color(0xFF94A3B8),
+                                    fontSize = 10.sp
+                                )
+                            }
+                        }
                         Text(
-                            text = if (showLiveFormulas) "▼ Hide Live Math Stream" else "⚙️ Live Algorithm Math Stream",
-                            color = Color(0xFF94A3B8),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium
+                            text = if (showLiveFormulas) "▲ COLLAPSE" else "▼ EXPAND MATH",
+                            color = Color(0xFF34D399),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
                         )
                     }
                 }
 
-                // Expandable Live Mathematical Formula Stream Panel
+                // Beautifully structured, card-based Live Mathematical Formula Stream Panel
                 if (showLiveFormulas) {
                     val currentLat = userLocation?.lat ?: DefaultMapCenter.lat
                     val currentLng = userLocation?.lng ?: DefaultMapCenter.lng
@@ -357,54 +391,70 @@ fun MapScreen(
                     val totalCost = RouteCostFunction.computeEdgeCost(distMeters, false, 0)
                     val maxFlowSafe = MaxFlowCapacityChecker.validateRouteCapacity(emptyList(), 50)
 
-                    Box(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 8.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFF0F172A).copy(alpha = 0.95f))
-                            .border(1.dp, Color(0xFF334155), RoundedCornerShape(12.dp))
-                            .padding(14.dp)
+                            .padding(top = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Column {
-                            Text(
-                                text = "⚡ REAL-TIME MATHEMATICAL FORMULA STREAM",
-                                color = Color(0xFF34D399),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.5.sp
-                            )
-                            Spacer(Modifier.height(8.dp))
+                        // Card 1: Haversine Distance
+                        FormulaCard(
+                            icon = "📐",
+                            title = "Haversine Distance Model",
+                            formula = "d = 2 · R · arcsin(√[sin²(Δlat/2) + cos(lat1)·cos(lat2)·sin²(Δlng/2)])",
+                            variables = listOf(
+                                "Origin GPS" to "%.6f, %.6f".format(currentLat, currentLng),
+                                "Target Destination GPS" to "%.6f, %.6f".format(targetLat, targetLng),
+                                "Earth Radius (R)" to "6,371,000 meters"
+                            ),
+                            resultLabel = "Calculated Path Distance",
+                            resultValue = "%.2f meters".format(distMeters),
+                            accentColor = Color(0xFF60A5FA)
+                        )
 
-                            // Formula 1: Haversine Distance
-                            Text("1. Haversine Distance Formula:", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                            Text("   d = 2 · R · arcsin(√[sin²(Δlat/2) + cos(lat1)·cos(lat2)·sin²(Δlng/2)])", color = Color(0xFF94A3B8), fontSize = 10.sp)
-                            Text("   Live Input: lat1=%.6f, lng1=%.6f → lat2=%.6f, lng2=%.6f".format(currentLat, currentLng, targetLat, targetLng), color = Color(0xFF90CAF9), fontSize = 10.sp)
-                            Text("   Live Result: d = %.2f meters".format(distMeters), color = Color(0xFF34D399), fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                        // Card 2: Evacuation Velocity & Time
+                        FormulaCard(
+                            icon = "⏱️",
+                            title = "Evacuation Velocity & Time Model",
+                            formula = "t = d / v  (Standard Emergency Pace v = 1.4 m/s)",
+                            variables = listOf(
+                                "Distance (d)" to "%.2f meters".format(distMeters),
+                                "Walking Speed (v)" to "1.4 meters/second (~5 km/h)"
+                            ),
+                            resultLabel = "Estimated Arrival Time",
+                            resultValue = "%d min %d sec (%.1f s)".format(estMinutes, estRemSecs, estSeconds),
+                            accentColor = Color(0xFF2DD4BF)
+                        )
 
-                            Spacer(Modifier.height(8.dp))
+                        // Card 3: Route Cost & Penalty Score
+                        FormulaCard(
+                            icon = "⚖️",
+                            title = "Route Cost Penalty Function",
+                            formula = "Cost = Distance + (HazardSeverity · 50.0) + BlockedPenalty",
+                            variables = listOf(
+                                "Base Distance Score" to "%.2f".format(distMeters),
+                                "Active Hazard Severity" to "0 (Clear Path)",
+                                "Road Closure Penalty" to "+0.0"
+                            ),
+                            resultLabel = "Cumulative Path Cost Score",
+                            resultValue = "%.2f Units".format(totalCost),
+                            accentColor = Color(0xFFFBBF24)
+                        )
 
-                            // Formula 2: Evacuation Time
-                            Text("2. Evacuation Time Formula:", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                            Text("   t = d / v  (where walking speed v = 1.4 m/s)", color = Color(0xFF94A3B8), fontSize = 10.sp)
-                            Text("   Live Input: t = %.2f m / 1.4 m/s".format(distMeters), color = Color(0xFF90CAF9), fontSize = 10.sp)
-                            Text("   Live Result: t = %.1f s (%d min %d sec)".format(estSeconds, estMinutes, estRemSecs), color = Color(0xFF34D399), fontWeight = FontWeight.Bold, fontSize = 11.sp)
-
-                            Spacer(Modifier.height(8.dp))
-
-                            // Formula 3: Edge Cost
-                            Text("3. Route Cost Penalty Function:", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                            Text("   Cost = d + (HazardSeverity · 50.0) + BlockedPenalty", color = Color(0xFF94A3B8), fontSize = 10.sp)
-                            Text("   Live Input: Cost = %.2f + (0 · 50.0) + 0".format(distMeters), color = Color(0xFF90CAF9), fontSize = 10.sp)
-                            Text("   Live Result: Cost Score = %.2f".format(totalCost), color = Color(0xFF34D399), fontWeight = FontWeight.Bold, fontSize = 11.sp)
-
-                            Spacer(Modifier.height(8.dp))
-
-                            // Formula 4: Max-Flow Capacity Throughput
-                            Text("4. Max-Flow Capacity Check:", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                            Text("   Capacity = N_segments · 150 evacuees/segment", color = Color(0xFF94A3B8), fontSize = 10.sp)
-                            Text("   Live Result: Throughput Status = ${if (maxFlowSafe) "Safe (No Bottlenecks)" else "Bottleneck Detected"}", color = Color(0xFF34D399), fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                        }
+                        // Card 4: Max-Flow Capacity Throughput
+                        FormulaCard(
+                            icon = "🌊",
+                            title = "Max-Flow Capacity & Throughput",
+                            formula = "Capacity_total = N_segments · 150 evacuees/segment",
+                            variables = listOf(
+                                "Campus Nodes in Path" to "${route?.path?.size ?: 4} nodes",
+                                "Walkway Segment Capacity" to "150 evacuees/segment",
+                                "Current Active Crowd" to "50 evacuees"
+                            ),
+                            resultLabel = "Throughput Safety Status",
+                            resultValue = if (maxFlowSafe) "🟢 SAFE (NO BOTTLENECKS)" else "🔴 BOTTLENECK DETECTED",
+                            accentColor = Color(0xFF34D399)
+                        )
                     }
                 }
             }
@@ -482,6 +532,85 @@ fun MapScreen(
                 }
             }
         )
+    }
+}
+
+// Present one mathematical model card in a clean, visual hierarchy
+@Composable
+private fun FormulaCard(
+    icon: String,
+    title: String,
+    formula: String,
+    variables: List<Pair<String, String>>,
+    resultLabel: String,
+    resultValue: String,
+    accentColor: Color
+) {
+    val shape = RoundedCornerShape(12.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(Color(0xFF0F172A).copy(alpha = 0.95f))
+            .border(1.dp, accentColor.copy(alpha = 0.35f), shape)
+            .padding(12.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(icon, fontSize = 16.sp)
+                Spacer(Modifier.width(8.dp))
+                Text(title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+
+        // Formula equation box
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(6.dp))
+                .background(Color(0xFF1E293B))
+                .padding(horizontal = 10.dp, vertical = 6.dp)
+        ) {
+            Text(formula, color = Color(0xFF90CAF9), fontSize = 11.sp, fontWeight = FontWeight.Medium)
+        }
+        Spacer(Modifier.height(8.dp))
+
+        // Variables Key-Value Table
+        variables.forEach { (key, value) ->
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(key, color = Color(0xFF94A3B8), fontSize = 11.sp)
+                Text(value, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        // Glowing Output Result Badge
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .background(accentColor.copy(alpha = 0.15f))
+                .border(1.dp, accentColor.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
+                .padding(horizontal = 10.dp, vertical = 6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(resultLabel, color = Color(0xFF94A3B8), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text(resultValue, color = accentColor, fontSize = 12.sp, fontWeight = FontWeight.Black)
+            }
+        }
     }
 }
 
