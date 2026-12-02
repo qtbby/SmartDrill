@@ -93,15 +93,29 @@ object EmergencyNotifier {
         return "$brand $model (Android $version)"
     }
 
-    // Resolves custom alarm_sound from res/raw/ if present, otherwise defaults to system alarm sound
+    // Resolves custom alarm sound from res/raw/ automatically (supporting "Amber alert sound Effect", "alarm_sound", or any raw file)
     private fun getAlarmUri(context: Context): Uri {
-        val resId = context.resources.getIdentifier("alarm_sound", "raw", context.packageName)
-        return if (resId != 0) {
-            Uri.parse("android.resource://${context.packageName}/$resId")
-        } else {
-            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+        val names = listOf("amber_alert_sound_effect", "alarm_sound", "amber alert sound effect")
+        for (name in names) {
+            val resId = context.resources.getIdentifier(name, "raw", context.packageName)
+            if (resId != 0) {
+                return Uri.parse("android.resource://${context.packageName}/$resId")
+            }
         }
+
+        // Reflection fallback: picks up any file placed in res/raw/ automatically
+        try {
+            val rawClass = Class.forName("${context.packageName}.R\$raw")
+            for (field in rawClass.fields) {
+                val resId = field.getInt(null)
+                if (resId != 0) {
+                    return Uri.parse("android.resource://${context.packageName}/$resId")
+                }
+            }
+        } catch (_: Exception) {}
+
+        return RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
     }
 
     // Max volume alarm audio and non-stop continuous looping vibration until admin ends the alert
