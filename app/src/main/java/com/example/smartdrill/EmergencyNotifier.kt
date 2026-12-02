@@ -8,6 +8,7 @@ import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.media.ToneGenerator
+import android.net.Uri
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -92,6 +93,17 @@ object EmergencyNotifier {
         return "$brand $model (Android $version)"
     }
 
+    // Resolves custom alarm_sound from res/raw/ if present, otherwise defaults to system alarm sound
+    private fun getAlarmUri(context: Context): Uri {
+        val resId = context.resources.getIdentifier("alarm_sound", "raw", context.packageName)
+        return if (resId != 0) {
+            Uri.parse("android.resource://${context.packageName}/$resId")
+        } else {
+            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+        }
+    }
+
     // Max volume alarm audio and non-stop continuous looping vibration until admin ends the alert
     fun playIntenseAlarm(context: Context) {
         try {
@@ -101,9 +113,8 @@ object EmergencyNotifier {
 
             stopAlarmAudio()
 
-            // Play continuous looping emergency alarm sound
-            val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+            // Play continuous looping emergency alarm sound (custom MP3 from res/raw/ or system alarm)
+            val alarmUri = getAlarmUri(context)
 
             val audioAttributes = AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_ALARM)
@@ -167,11 +178,12 @@ object EmergencyNotifier {
             val name = "Emergency Alerts"
             val descriptionText = "Critical emergency drill and disaster alerts"
             val importance = NotificationManager.IMPORTANCE_HIGH
+            val soundUri = getAlarmUri(context)
             val channel = NotificationChannel(CHANNEL_ID, name, importance).apply {
                 description = descriptionText
                 enableVibration(true)
                 vibrationPattern = longArrayOf(0, 1000, 200, 1000, 200, 1000)
-                setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM), null)
+                setSound(soundUri, null)
             }
             val notificationManager: NotificationManager =
                 context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -191,6 +203,7 @@ object EmergencyNotifier {
         playIntenseAlarm(context)
 
         val stepsToUse = if (!customSteps.isNullOrEmpty()) customSteps else disaster.steps
+        val soundUri = getAlarmUri(context)
 
         // Intent that automatically opens the app on screen when alert arrives
         val intent = Intent(context, MainActivity::class.java).apply {
@@ -216,7 +229,7 @@ object EmergencyNotifier {
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
             .setVibrate(longArrayOf(0, 1000, 200, 1000, 200, 1000))
-            .setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM))
+            .setSound(soundUri)
 
         try {
             with(NotificationManagerCompat.from(context)) {
