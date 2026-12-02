@@ -7,6 +7,9 @@ import android.media.AudioManager
 import android.media.RingtoneManager
 import android.media.ToneGenerator
 import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -34,12 +37,22 @@ object EmergencyNotifier {
         return results[0] <= MAX_CAMPUS_RADIUS_METERS
     }
 
-    private fun getBestLocation(locationManager: LocationManager): Location? {
+    // Precise and robust GPS location fix
+    fun getBestLocation(locationManager: LocationManager): Location? {
+        try {
+            val gpsLoc = locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+            if (gpsLoc != null && (System.currentTimeMillis() - gpsLoc.time) < 60000) {
+                return gpsLoc
+            }
+        } catch (_: SecurityException) {
+        } catch (_: Exception) {
+        }
+
         val providers = (locationManager.getProviders(true) ?: return null)
         var best: Location? = null
         for (provider in providers) {
             val l = try {
-               locationManager.getLastKnownLocation(provider)
+                locationManager.getLastKnownLocation(provider)
             } catch (_: SecurityException) {
                 null
             } ?: continue
@@ -53,7 +66,7 @@ object EmergencyNotifier {
     fun getLocationInfo(context: Context): String {
         val bestLocation = getBestLocation(context.getSystemService(Context.LOCATION_SERVICE) as LocationManager)
             ?: return "GPS location unavailable"
-        return "📍 ${"%.4f".format(bestLocation.latitude)}, ${"%.4f".format(bestLocation.longitude)} (GPS accuracy ${bestLocation.accuracy.toInt()}m)"
+        return "📍 ${"%.6f".format(bestLocation.latitude)}, ${"%.6f".format(bestLocation.longitude)} (Accuracy: ${bestLocation.accuracy.toInt()}m)"
     }
 
     fun getSenderId(context: Context): String {
@@ -74,10 +87,30 @@ object EmergencyNotifier {
         return "$brand $model (Android $version)"
     }
 
-    fun playSenderTone() {
+    // Max volume alarm audio and intense vibration
+    fun playIntenseAlarm(context: Context) {
         try {
+            val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+            audioManager.setStreamVolume(AudioManager.STREAM_ALARM, maxVolume, 0)
+
             val toneGen = ToneGenerator(AudioManager.STREAM_ALARM, 100)
-            toneGen.startTone(ToneGenerator.TONE_CDMA_EMERGENCY_RINGBACK, 1200)
+            toneGen.startTone(ToneGenerator.TONE_CDMA_EMERGENCY_RINGBACK, 3000)
+
+            val pattern = longArrayOf(0, 1000, 200, 1000, 200, 1000, 200, 1000)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val vibratorManager = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
+                vibratorManager.defaultVibrator.vibrate(VibrationEffect.createWaveform(pattern, -1))
+            } else {
+                @Suppress("DEPRECATION")
+                val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1))
+                } else {
+                    @Suppress("DEPRECATION")
+                    vibrator.vibrate(pattern, -1)
+                }
+            }
         } catch (_: Exception) {
         }
     }
@@ -90,7 +123,7 @@ object EmergencyNotifier {
             val channel = NotificationChannel(CHANNEL_ID, name, importance).apply {
                 description = descriptionText
                 enableVibration(true)
-                vibrationPattern = longArrayOf(0, 500, 200, 500, 200, 500)
+                vibrationPattern = longArrayOf(0, 1000, 200, 1000, 200, 1000, 200, 1000)
                 setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM), null)
             }
             val notificationManager: NotificationManager =
@@ -108,32 +141,34 @@ object EmergencyNotifier {
         customSteps: List<String>? = null
     ) {
         createChannel(context)
-        playSenderTone()
+        playIntenseAlarm(context)
 
         val stepsToUse = if (!customSteps.isNullOrEmpty()) customSteps else disaster.steps
+
+        // Intent that automatically opens the app on screen when alert arrives
         val intent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+            putExtra("TRIGGERED_BY_ALARM", true)
         }
         val pendingIntent: PendingIntent = PendingIntent.getActivity(
             context, 0, intent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        val messageText = "🚨 $senderId | 📱 $deviceInfo"
-
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_dialog_alert)
-            .setContentTitle("${disaster.alertTitle} ($senderId)")
-            .setContentText(messageText)
+            .setContentTitle("🚨 CRITICAL ALERT: ${disaster.alertTitle}")
+            .setContentText("Approved By: $senderId | 📱 $deviceInfo")
             .setStyle(
                 NotificationCompat.BigTextStyle()
-                    .bigText("🚨 ${disaster.alertTitle}\n👤 Approved By: $senderId\n📍 Location: $locationInfo\n\nSafety Steps:\n" + stepsToUse.joinToString("\n") { "• $it" })
+                    .bigText("🚨 CRITICAL DISASTER ALERT: ${disaster.alertTitle}\n👤 Approved By: $senderId\n📱 Device: $deviceInfo\n📍 Location: $locationInfo\n\nSafety Steps:\n" + stepsToUse.joinToString("\n") { "• $it" })
             )
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setFullScreenIntent(pendingIntent, true) // AUTOMATICALLY OPENS APP ON SCREEN
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
-            .setVibrate(longArrayOf(0, 500, 200, 500, 200, 500))
+            .setVibrate(longArrayOf(0, 1000, 200, 1000, 200, 1000, 200, 1000))
             .setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM))
 
         try {
