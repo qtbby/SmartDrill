@@ -11,7 +11,7 @@ import com.example.smartdrill.R
 @Composable
 fun AppLogo(modifier: Modifier = Modifier) {
     Image(
-        painter = painterResource(R.drawable.app_logo_placeholder),
+        painter = painterResource(R.drawable.app_logo),
         contentDescription = "SmartDrill logo",
         modifier = modifier.size(96.dp)
     )
