@@ -146,6 +146,7 @@ app/src/main/java/com/example/smartdrill/routing/
 ├── CampusGraph.kt            # Campus nodes, edges, snapping GPS coords
 ├── Graph.java                # Adjacency list graph with hazard penalties
 ├── RouteFinder.java          # Dijkstra's shortest/safest path algorithm
+├── MaxFlow.java              # Edmonds-Karp algorithm with self-check verification (Author: Gementiza)
 ├── MaxFlowAlgorithm.java     # Edmonds-Karp Max-Flow capacity algorithm
 ├── DistanceCalculator.java   # Haversine formula distance in meters
 ├── TimeEstimator.java        # Walking speed to time converter (1.4 m/s)
@@ -159,7 +160,7 @@ app/src/main/java/com/example/smartdrill/routing/
    $$\text{distance} = 2R \cdot \arcsin\left(\sqrt{\sin^2\left(\frac{\Delta\text{lat}}{2}\right) + \cos(\text{lat}_1)\cos(\text{lat}_2)\sin^2\left(\frac{\Delta\text{lng}}{2}\right)}\right)$$
 2. **Time Estimator (`TimeEstimator.java`):** Converts distance in meters into walking time using standard emergency speed ($1.4\text{ m/s}$).
 3. **Route Cost Function (`RouteCostFunction.java`):** Evaluates path costs by combining physical distance with active road hazard penalties ($\text{Cost} = \text{Distance} + \text{HazardPenalty}$).
-4. **Max-Flow Algorithm (`MaxFlowAlgorithm.java`):** Implements Edmonds-Karp (BFS-based Ford-Fulkerson) to compute maximum evacuee flow across campus pathways.
+4. **Max-Flow Edmonds-Karp Engine (`MaxFlow.java` - Author: Gementiza):** Implements Edmonds-Karp BFS capacity augmentation tracking (`AugmentingStep`), residual capacity updates, and automated self-check validation (`verifyFlow()`) to ensure capacity constraints and flow conservation are strictly respected.
 5. **Route Finder (`RouteFinder.java`):** Executes Dijkstra's algorithm to find the lowest-cost path from a student's snapped GPS position to the nearest safe evacuation destination.
 
 ---
