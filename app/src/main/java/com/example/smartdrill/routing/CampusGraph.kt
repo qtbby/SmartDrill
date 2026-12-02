@@ -164,10 +164,21 @@ object CampusGraph {
             nearestNode.lng
         )
 
-        val result = finder.findNearestEvacuation(nearestNode.id) ?: return null
-        val path = listOf(LatLon(latitude, longitude)) +
-            result.path.map { LatLon(it.lat, it.lng) }
-        return routeInfo(path, result.totalDistance + distanceToNetwork, result.path)
+        // If user is off-campus (> 200m away), route via main campus entrance gate (START_ID) to follow real roads
+        val (pathNodes, dist) = if (distanceToNetwork > 200.0) {
+            val gateNode = graph.getNode(START_ID)
+            val gateResult = finder.findNearestEvacuation(gateNode.id) ?: finder.findNearestEvacuation(nearestNode.id)
+            val pathPoints = listOf(LatLon(latitude, longitude), LatLon(gateNode.lat, gateNode.lng)) +
+                gateResult.path.map { LatLon(it.lat, it.lng) }
+            Pair(pathPoints, gateResult.totalDistance + distanceToNetwork)
+        } else {
+            val result = finder.findNearestEvacuation(nearestNode.id) ?: return null
+            val pathPoints = listOf(LatLon(latitude, longitude)) +
+                result.path.map { LatLon(it.lat, it.lng) }
+            Pair(pathPoints, result.totalDistance + distanceToNetwork)
+        }
+
+        return routeInfo(pathNodes, dist, finder.findNearestEvacuation(nearestNode.id)?.path ?: emptyList())
     }
 
     fun getNearestNodeName(latitude: Double, longitude: Double): String {
