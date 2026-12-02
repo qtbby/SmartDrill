@@ -297,10 +297,9 @@ fun MapScreen(
 
                 Spacer(Modifier.height(8.dp))
                 if (route != null) {
-                    InfoLine("Route from your current location")
-                    InfoLine("You will arrive at: ${route.arrivalText}")
-                    InfoLine("Direction: ${route.directionText}")
-                    InfoLine("Safe place: ${route.destinationName}")
+                    InfoLine("Route calculation active")
+                    InfoLine("Destination: ${route.destinationName}")
+                    InfoLine("Distance: %.1f meters".format(route.distanceMeters))
 
                     Spacer(Modifier.height(8.dp))
                     Button(
@@ -311,10 +310,8 @@ fun MapScreen(
                     ) {
                         Text("📊 How was this route calculated?", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     }
-                } else if (userLocation == null) {
-                    InfoLine("Enable location to find a campus evacuation route.")
                 } else {
-                    InfoLine("You appear to be off campus. Campus routes are shown only nearby.")
+                    InfoLine("Enable location to view live routing & algorithm calculations.")
                 }
                 Spacer(Modifier.height(12.dp))
                 CampusMapCard(

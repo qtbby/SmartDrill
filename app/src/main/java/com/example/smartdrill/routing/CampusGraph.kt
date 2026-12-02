@@ -56,7 +56,6 @@ object CampusGraph {
     const val START_ID = 1                 // 1 = Gate (Guard Post 1), 2 = Gate (Guardhouse)
     private const val HAZARD_A = 3         // demo hazard: the road in front of the Admin Building
     private const val HAZARD_B = 4
-    private const val MAX_START_SNAP_DISTANCE_METERS = 120.0
 
     val center = LatLon(7.313721, 125.670175)
 
@@ -164,7 +163,6 @@ object CampusGraph {
             nearestNode.lat,
             nearestNode.lng
         )
-        if (distanceToNetwork > MAX_START_SNAP_DISTANCE_METERS) return null
 
         val result = finder.findNearestEvacuation(nearestNode.id) ?: return null
         val path = listOf(LatLon(latitude, longitude)) +

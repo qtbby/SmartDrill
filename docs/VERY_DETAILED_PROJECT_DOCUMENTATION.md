@@ -3,7 +3,7 @@
 This document provides an exhaustive, highly detailed technical breakdown of how the **Smart Drill** Android mobile emergency drill and disaster response application was designed, structured, built, and integrated with Firebase and the companion Admin Web Portal.
 
 ---
-
+8
 ## 📑 Table of Contents
 1. [Executive Summary & Core Objectives](#1-executive-summary--core-objectives)
 2. [Complete Technology Stack](#2-complete-technology-stack)

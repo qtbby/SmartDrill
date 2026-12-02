@@ -1,7 +1,6 @@
 package com.example.smartdrill.routing
 
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -43,11 +42,11 @@ class CampusGraphTest {
         }
     }
 
-    // Reject GPS positions beyond the campus network's configured snap radius.
+    // Even when far from campus network, calculations successfully route from nearest campus entry point.
     @Test
-    fun routeIsUnavailableWhenFarFromCampusNetwork() {
+    fun routeIsAvailableWhenFarFromCampusNetwork() {
         val route = CampusGraph.findRouteFrom(7.4478, 125.8078, false)
 
-        assertNull(route)
+        assertNotNull(route)
     }
 }
