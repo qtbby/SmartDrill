@@ -165,20 +165,29 @@ object CampusGraph {
         )
 
         // If user is off-campus (> 200m away), route via main campus entrance gate (START_ID) to follow real roads
-        val (pathNodes, dist) = if (distanceToNetwork > 200.0) {
+        val pathNodes = if (distanceToNetwork > 200.0) {
             val gateNode = graph.getNode(START_ID)
             val gateResult = finder.findNearestEvacuation(gateNode.id) ?: finder.findNearestEvacuation(nearestNode.id)
-            val pathPoints = listOf(LatLon(latitude, longitude), LatLon(gateNode.lat, gateNode.lng)) +
+            listOf(LatLon(latitude, longitude), LatLon(gateNode.lat, gateNode.lng)) +
                 gateResult.path.map { LatLon(it.lat, it.lng) }
-            Pair(pathPoints, gateResult.totalDistance + distanceToNetwork)
         } else {
             val result = finder.findNearestEvacuation(nearestNode.id) ?: return null
-            val pathPoints = listOf(LatLon(latitude, longitude)) +
+            listOf(LatLon(latitude, longitude)) +
                 result.path.map { LatLon(it.lat, it.lng) }
-            Pair(pathPoints, result.totalDistance + distanceToNetwork)
         }
 
-        return routeInfo(pathNodes, dist, finder.findNearestEvacuation(nearestNode.id)?.path ?: emptyList())
+        // Calculate exact cumulative path distance over all path segments
+        val totalDist = pathNodes.zipWithNext().sumOf { (a, b) ->
+            Graph.distanceMeters(a.lat, a.lng, b.lat, b.lng)
+        }
+
+        val destinationNode = graph.nodes.filter { it.isEvacuation }.minByOrNull { evac ->
+            val last = pathNodes.last()
+            Graph.distanceMeters(last.lat, last.lng, evac.lat, evac.lng)
+        } ?: graph.nodes.first { it.isEvacuation }
+
+        val dummyNodes = listOf(nearestNode, destinationNode)
+        return routeInfo(pathNodes, totalDist, dummyNodes)
     }
 
     fun getNearestNodeName(latitude: Double, longitude: Double): String {
