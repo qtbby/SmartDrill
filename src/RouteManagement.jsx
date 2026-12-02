@@ -1,11 +1,11 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { collection, deleteDoc, doc, serverTimestamp, setDoc } from "firebase/firestore";
 import { db } from "./firebase.js";
 
 const initialDraft = {
   name: "",
   fromNode: "",
-  destinationType: "node",
+  destinationType: "location",
   toNode: "",
   evacuationLocationId: "",
   capacityPerMinute: "",
@@ -28,6 +28,7 @@ export default function RouteManagement({
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState("");
   const [editingRoute, setEditingRoute] = useState(null);
+  const [advancedMode, setAdvancedMode] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
 
@@ -36,18 +37,30 @@ export default function RouteManagement({
     (location) => location.campusId === campus?.id && location.active !== false,
   );
 
+  useEffect(() => {
+    setDraft({ ...initialDraft });
+    setEditingRoute(null);
+    setAdvancedMode(false);
+    setError("");
+    setSuccess("");
+  }, [campus?.id]);
+
   async function saveRoute(event) {
     event.preventDefault();
     if (!campus) return;
     const name = draft.name.trim();
     const fromNode = draft.fromNode.trim();
-    const toNode = draft.destinationType === "node" ? draft.toNode.trim() : "";
+    const usesEvacuationLocation = !advancedMode || draft.destinationType === "location";
+    const toNode = advancedMode && draft.destinationType === "node" ? draft.toNode.trim() : "";
+    const evacuationLocation = activeLocations.find((location) => location.id === draft.evacuationLocationId);
     const capacityPerMinute = Number(draft.capacityPerMinute);
-    if (!name || !fromNode || (draft.destinationType === "node" && !toNode)) {
-      setError("Enter a route name and its starting and ending nodes.");
+    if (!fromNode || (advancedMode && !name) || (advancedMode && draft.destinationType === "node" && !toNode)) {
+      setError(advancedMode
+        ? "Enter a route name and its starting and ending nodes."
+        : "Enter the starting zone for this route.");
       return;
     }
-    if (draft.destinationType === "location" && !draft.evacuationLocationId) {
+    if (usesEvacuationLocation && !evacuationLocation) {
       setError("Choose an active evacuation location for this route.");
       return;
     }
@@ -65,12 +78,12 @@ export default function RouteManagement({
         : doc(collection(db, "campusRoutes"));
       await setDoc(routeRef, {
         campusId: campus.id,
-        name,
+        name: advancedMode ? name : `${fromNode} to ${evacuationLocation.name}`.slice(0, 100),
         fromNode,
         toNode,
-        ...(draft.destinationType === "location" ? { evacuationLocationId: draft.evacuationLocationId } : {}),
+        ...(usesEvacuationLocation ? { evacuationLocationId: evacuationLocation.id } : {}),
         capacityPerMinute,
-        bidirectional: draft.destinationType === "node" && draft.bidirectional,
+        bidirectional: advancedMode && draft.destinationType === "node" && draft.bidirectional,
         createdAt: editingRoute?.createdAt || serverTimestamp(),
         updatedAt: serverTimestamp(),
         updatedBy: admin.uid,
@@ -95,6 +108,7 @@ export default function RouteManagement({
       if (editingRoute?.id === route.id) {
         setEditingRoute(null);
         setDraft({ ...initialDraft });
+        setAdvancedMode(false);
       }
       setSuccess("Route deleted.");
     } catch (deleteError) {
@@ -106,6 +120,7 @@ export default function RouteManagement({
 
   function editRoute(route) {
     setEditingRoute(route);
+    setAdvancedMode(true);
     setDraft({
       name: route.name || "",
       fromNode: route.fromNode || "",
@@ -119,20 +134,32 @@ export default function RouteManagement({
     setSuccess("");
   }
 
+  function toggleAdvancedMode() {
+    setAdvancedMode((current) => !current);
+    setError("");
+    setSuccess("");
+  }
+
   return (
     <section className="panel campus-routes-panel">
       <div className="panel-heading">
         <div>
           <p className="eyebrow">EVACUATION NETWORK</p>
-          <h2>{campus ? `${campus.name} route capacities` : "Route capacities"}</h2>
+          <h2>{campus ? `${campus.name} evacuation routes` : "Evacuation routes"}</h2>
         </div>
         <span className="count-pill">{campusRoutes.length}</span>
       </div>
-      <div className="route-capacity-notice">
-        Flow is measured in people per minute. Use presence zone names exactly for starting nodes
-        and repeat junction names exactly between connected routes. Evacuation-site capacity is
-        unknown and is not inferred from mapped area or school enrollment.
-      </div>
+      <details className="route-network-guide">
+        <summary>How the evacuation network works</summary>
+        <div className="route-network-guide-content">
+          <p>For most campuses, connect a live zone directly to an active evacuation point or area, then enter its people-per-minute capacity.</p>
+          <p>Use Advanced setup only when a route passes through junctions. Connect each segment by reusing the junction name.</p>
+          <p className="route-network-caution">
+            Throughput is a planning estimate based on route capacity. Evacuation-site capacity is
+            unknown, so this is not a safety certification.
+          </p>
+        </div>
+      </details>
       {!campus ? (
         <div className="empty-state compact-empty"><strong>Select or add a campus first</strong></div>
       ) : (
@@ -144,8 +171,8 @@ export default function RouteManagement({
             <div className="loading-state"><span className="spinner" />Loading route capacities...</div>
           ) : campusRoutes.length === 0 ? (
             <div className="empty-state compact-empty">
-              <strong>No walkway capacities configured</strong>
-              <p>Max-flow guidance will remain unavailable until routes are defined.</p>
+              <strong>No routes yet</strong>
+              <p>Add a direct route below to connect a live zone to an evacuation location.</p>
             </div>
           ) : (
             <div className="route-capacity-list">
@@ -182,27 +209,70 @@ export default function RouteManagement({
             </div>
           )}
 
+          {!editingRoute && (
+            <div className="route-mode-switch">
+              <p>{advancedMode
+                ? "Add one segment at a time and join segments with the same junction name."
+                : "This simple route connects one live zone directly to an evacuation location."}</p>
+              <button className="button button-quiet" type="button" onClick={toggleAdvancedMode}>
+                {advancedMode ? "Use simple setup" : "Need junctions? Advanced setup"}
+              </button>
+            </div>
+          )}
+
           <form className="route-capacity-form" onSubmit={saveRoute}>
-            <h3>{editingRoute ? "Edit route capacity" : "Add a route capacity"}</h3>
-            <label htmlFor="route-name">Route or walkway name</label>
-            <input id="route-name" maxLength={100} required value={draft.name}
-              onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))} />
-            <label htmlFor="route-from-node">From zone or junction (must match presence zone for a source)</label>
-            <input id="route-from-node" maxLength={100} required value={draft.fromNode}
-              onChange={(event) => setDraft((current) => ({ ...current, fromNode: event.target.value }))} />
-            <label htmlFor="route-destination-type">Destination type</label>
-            <select id="route-destination-type" value={draft.destinationType}
-              onChange={(event) => setDraft((current) => ({
-                ...current,
-                destinationType: event.target.value,
-                bidirectional: event.target.value === "node" ? current.bidirectional : false,
-              }))}>
-              <option value="node">Junction / walkway node</option>
-              <option value="location">Evacuation location</option>
-            </select>
-            {draft.destinationType === "node" ? (
+            <h3>{editingRoute
+              ? "Edit route segment"
+              : advancedMode ? "Add an advanced route segment" : "Connect a zone to an evacuation location"}</h3>
+            {!advancedMode && !editingRoute && (
+              <p className="route-form-help">Use the zone name shown in Live location sharing. The route name is created automatically.</p>
+            )}
+            {advancedMode && (
               <>
-                <label htmlFor="route-to-node">To junction (match the next route’s starting node)</label>
+                <label htmlFor="route-name">Route or walkway name</label>
+                <input id="route-name" maxLength={100} required value={draft.name}
+                  onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))} />
+              </>
+            )}
+            <label htmlFor="route-from-node">{advancedMode ? "From zone or junction" : "Starting live zone"}</label>
+            <input id="route-from-node" maxLength={100} required value={draft.fromNode}
+              placeholder={advancedMode ? "e.g. Gym or Main Gate junction" : "e.g. Gym"}
+              onChange={(event) => setDraft((current) => ({ ...current, fromNode: event.target.value }))} />
+            {advancedMode && (
+              <>
+                <label htmlFor="route-destination-type">This segment ends at</label>
+                <select id="route-destination-type" value={draft.destinationType}
+                  onChange={(event) => setDraft((current) => ({
+                    ...current,
+                    destinationType: event.target.value,
+                    bidirectional: event.target.value === "node" ? current.bidirectional : false,
+                  }))}>
+                  <option value="node">A junction / walkway node</option>
+                  <option value="location">An evacuation location</option>
+                </select>
+              </>
+            )}
+            {!advancedMode || draft.destinationType === "location" ? (
+              <>
+                <label htmlFor="route-evacuation-location">
+                  {advancedMode ? "Evacuation location" : "Destination"}
+                </label>
+                <select id="route-evacuation-location" required value={draft.evacuationLocationId}
+                  onChange={(event) => setDraft((current) => ({ ...current, evacuationLocationId: event.target.value }))}>
+                  <option value="">Select an active location</option>
+                  {activeLocations.map((location) => (
+                    <option key={location.id} value={location.id}>
+                      {location.name} ({location.kind})
+                    </option>
+                  ))}
+                </select>
+                {activeLocations.length === 0 && (
+                  <p className="muted">Add an active evacuation point or area above first.</p>
+                )}
+              </>
+            ) : (
+              <>
+                <label htmlFor="route-to-node">To junction (use the same name as the next route’s From)</label>
                 <input id="route-to-node" maxLength={100} required value={draft.toNode}
                   onChange={(event) => setDraft((current) => ({ ...current, toNode: event.target.value }))} />
                 <label className="route-bidirectional-toggle">
@@ -211,33 +281,28 @@ export default function RouteManagement({
                   Same capacity in both directions
                 </label>
               </>
-            ) : (
-              <>
-                <label htmlFor="route-evacuation-location">Evacuation location</label>
-                <select id="route-evacuation-location" required value={draft.evacuationLocationId}
-                  onChange={(event) => setDraft((current) => ({ ...current, evacuationLocationId: event.target.value }))}>
-                  <option value="">Select an active location</option>
-                  {activeLocations.map((location) => <option key={location.id} value={location.id}>{location.name}</option>)}
-                </select>
-                {activeLocations.length === 0 && (
-                  <p className="muted">Add an active evacuation point or area before connecting a route to it.</p>
-                )}
-              </>
             )}
             <label htmlFor="route-capacity">Capacity (people per minute)</label>
             <input id="route-capacity" type="number" min="0.01" max="100000" step="any" required
+              placeholder="e.g. 50"
               value={draft.capacityPerMinute}
               onChange={(event) => setDraft((current) => ({ ...current, capacityPerMinute: event.target.value }))} />
+            <p className="route-form-help">Estimate how many people can pass through this route in one minute.</p>
             <div className="route-capacity-form-actions">
               {editingRoute && (
                 <button className="button button-quiet" type="button" disabled={saving}
-                  onClick={() => { setEditingRoute(null); setDraft({ ...initialDraft }); setError(""); }}>
+                  onClick={() => {
+                    setEditingRoute(null);
+                    setDraft({ ...initialDraft });
+                    setAdvancedMode(false);
+                    setError("");
+                  }}>
                   Cancel edit
                 </button>
               )}
               <button className="button button-primary" type="submit"
-                disabled={saving || !campus || (draft.destinationType === "location" && activeLocations.length === 0)}>
-                {saving ? "Saving..." : editingRoute ? "Update route" : "Save route"}
+                disabled={saving || !campus || ((!advancedMode || draft.destinationType === "location") && activeLocations.length === 0)}>
+                {saving ? "Saving..." : editingRoute ? "Update route" : advancedMode ? "Save route segment" : "Save direct route"}
               </button>
             </div>
           </form>

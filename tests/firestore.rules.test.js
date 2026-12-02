@@ -291,7 +291,7 @@ test("admins can create campuses and manage their evacuation locations", async (
     updatedAt: serverTimestamp(),
     updatedBy: "admin-1",
   }));
-  await assertSucceeds(deleteDoc(location));
+  await assertFails(deleteDoc(location));
 });
 
 test("admins can manually assign legacy reports to an active campus", async () => {
@@ -491,8 +491,27 @@ test("signed-in users can read evacuation locations, but only admins can add or 
     updatedAt: serverTimestamp(),
     updatedBy: "admin-1",
   }));
+  await assertFails(updateDoc(point, {
+    active: false,
+    updatedAt: serverTimestamp(),
+    updatedBy: "admin-1",
+  }));
   await assertSucceeds(updateDoc(point, {
     active: false,
+    inactiveAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    updatedBy: "admin-1",
+  }));
+  await assertFails(deleteDoc(point));
+
+  await assertSucceeds(setDoc(point, {
+    kind: "point",
+    name: "South Gate",
+    description: "",
+    active: true,
+    lat: 7.32,
+    lng: 125.68,
+    createdAt: Timestamp.now(),
     updatedAt: serverTimestamp(),
     updatedBy: "admin-1",
   }));
